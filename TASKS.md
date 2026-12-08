@@ -53,7 +53,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 
 ## Phase A — Sidecar foundation
 
-- [ ] **T1 Repo skeleton**
+- [x] **T1 Repo skeleton**
   Create `sidecar/` package, `tests/`, `bench/`, `tools/`, `out/`, `models/`, `.gitignore`
   (ignore `out/`, `models/`, `logs/`, `__pycache__/`), `requirements.txt` with pinned versions,
   and `tests/test_smoke.py` that imports `sidecar` and checks `torch.cuda.is_available()`.
