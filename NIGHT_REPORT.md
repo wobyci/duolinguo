@@ -73,6 +73,24 @@
   move by a word or two; p90 stays 7.0 s. Offline preview (T9) is not affected. Live use will likely need to
   pick the line while it is still being spoken.
 
+## T6 Korean script draft: done (2026-12-08)
+
+- **Jun: `out/script_ko.json` needs a Korean review before it is used.** It is a draft written by Claude
+  (해요체), and every line has `needs_review: true`. No translation model was downloaded.
+- The Korean text lives in `tools/make_script_ko.py` (committed, since `out/` is git-ignored). The tool will not
+  overwrite an existing `out/script_ko.json` without `--force`. Edit the JSON when reviewing; `--force` discards
+  those edits.
+- Check `pytest -q tests/test_script_ko.py`: 3 passed (70 lines, one entry each, all contain Korean, every
+  number in the English line is in the Korean one). The test does not judge translation quality.
+- Please look at these in the review:
+  - Prices stay in pounds (59.99, 39.99, 20 파운드), not converted to won (lines 42–44, 66).
+  - `BrewMate` stays in Latin letters (lines 4, 42). Check how the TTS says it; a Hangul spelling may be better.
+  - "burrs" is 코니컬 버 / 버 (lines 11, 12, 63). A short "버" may be unclear when spoken.
+  - "shopping bag" is 쇼핑백 (lines 53, 67). Match the wording of the real shop button.
+  - Shipping, warranty and refund promises (lines 49–52) must be true for Korean buyers.
+- For T7–T9: Korean line lengths were not compared with the English timing, so some lines may need a stretch
+  outside 0.80–1.25.
+
 ## Licences
 
 - faster-whisper `medium` and `large-v3` (Hugging Face `Systran/faster-whisper-medium` @ `08e178d4`,

@@ -90,7 +90,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   Also write `out/follower_real.json` from the real transcript for human review (not part of the check).
   Check: `pytest -q tests/test_script_follower.py`
 
-- [ ] **T6 Korean script (draft for human review)**
+- [x] **T6 Korean script (draft for human review)**
   Translate `samples/script_en.txt` into `out/script_ko.json`:
   `[{line_id, en, ko, needs_review: true}]`. Natural spoken Korean for live commerce (해요체),
   keep product names, numbers and prices exactly. Note in `NIGHT_REPORT.md` that Jun must review it.
