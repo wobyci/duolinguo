@@ -16,6 +16,9 @@ silero-vad==6.3
 faster-whisper==1.2.1
 ctranslate2==4.9.2
 
+# Matching ASR text to script lines
+rapidfuzz==3.14.3
+
 # Tests
 pytest==8.3.4
 

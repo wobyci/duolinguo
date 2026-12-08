@@ -80,7 +80,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   `bench/asr_bench.py`: prints model, GPU, real-time factor (processing time / audio time).
   Check: `python bench/asr_bench.py` prints `RTF=` value ≤ 0.30 and `out/transcript.json` exists
 
-- [ ] **T5 Script follower**
+- [x] **T5 Script follower**
   `sidecar/script_follower.py`: given rolling ASR text, return `{line_id, confidence, start, end}`
   by fuzzy-matching against `samples/script_en.txt` (rapidfuzz). Must handle skipped lines,
   repeated lines, and ad-libs (confidence below threshold → `line_id: null`).

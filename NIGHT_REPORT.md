@@ -52,6 +52,27 @@
   through the script, then repeated lines from about 457 s, with ad-libs (a cat, a dog).
 - `samples/script_en.txt` has 70 lines (CLAUDE.md says 68).
 
+## T5 Script follower: done (2026-12-08)
+
+- Added `sidecar/script_follower.py` and `tests/test_script_follower.py`. Pinned `rapidfuzz==3.14.3`.
+  It takes a stream of ASR words (no line or segment boundaries) and returns
+  `{line_id, confidence, start, end, text}`. `line_id` is the line number in `samples/script_en.txt`.
+  A match needs similarity ≥ 0.60.
+- Check `pytest -q tests/test_script_follower.py`: 6 passed. Over 10 synthetic transcripts: line accuracy
+  99.71 % (678/680), ad-libs returned `null` 20/20.
+- Real transcript (`out/follower_real.json`, please review): 92 matches, 17 unmatched stretches, 69 of 70 lines
+  found. Line 20 ("It grinds 20 grams...") was missed; ASR heard "I'll be in Singapore after 40 seconds".
+  Real accuracy has no hand-labelled ground truth, so it was only read through, not scored.
+- **Wrong matches on real ad-libs:** near the end, "it's really good coffee grinder" matched line 4 (0.62) and
+  "deserve it... Okay, thank you so much" matched line 55 (0.61). A dub would play the wrong Korean line there.
+  The synthetic ad-libs are unrelated to the product, so the test does not show this. A threshold of about 0.65
+  would drop both, and also line 44 (0.60, a real but badly heard line). Not tuned on this one recording.
+- **Too slow for live as it stands:** a line is reported a median 4.5 s after it ends (p90 7.0 s, max 16.2 s),
+  not counting ASR time. CLAUDE.md expects 1–2 s of extra delay. The follower waits for 8 more words
+  (`LOOKAHEAD`). With 2 words the median is 1.8 s with the same number of matches, but some line boundaries
+  move by a word or two; p90 stays 7.0 s. Offline preview (T9) is not affected. Live use will likely need to
+  pick the line while it is still being spoken.
+
 ## Licences
 
 - faster-whisper `medium` and `large-v3` (Hugging Face `Systran/faster-whisper-medium` @ `08e178d4`,
