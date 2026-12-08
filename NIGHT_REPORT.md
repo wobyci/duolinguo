@@ -21,6 +21,19 @@
 - Before AceStudioML integration: the server does not check the `Origin` header or any token, so a web page
   open in a browser on this machine could also connect. Decide what the Electron client sends, then restrict it.
 
+## T3 Audio extraction + VAD: done (2026-12-08)
+
+- Added `sidecar/audio.py` (ffmpeg to 16 kHz mono, then Silero VAD) and `tests/test_vad.py`. Pinned
+  `silero-vad==6.3`. Outputs: `out/vad_segments.json` and `out/audio_16k.wav`.
+- Check `pytest -q tests/test_vad.py`: 4 passed in 8.92 s.
+- On the 598.8 s sample: 153 segments, 464.8 s of speech (77.6 %), segment length min 0.32 / median 2.72 /
+  max 11.36 s. Settings: a 300 ms pause ends a segment, 15 s maximum. Segment edges were not checked by ear.
+- VAD runs on CPU by default, an exception to "prefer GPU": the whole run (ffmpeg + model load + VAD) took
+  7.2 s on CPU and 21.0 s with `--device cuda` (one run each).
+- For T5: VAD segments are not script lines. One line can span several segments, and one segment can hold
+  more than one line.
+
 ## Licences
 
-No models downloaded yet.
+- Silero VAD, from the `silero-vad` 6.3 package (`silero_vad.jit`, copied to `models/`): MIT, commercial use
+  allowed (keep the copyright notice).

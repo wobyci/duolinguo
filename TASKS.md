@@ -67,7 +67,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 
 ## Phase B — Korean voice path (Phase 1 on the whiteboard)
 
-- [ ] **T3 Audio extraction + VAD**
+- [x] **T3 Audio extraction + VAD**
   `sidecar/audio.py`: extract 16 kHz mono wav from a video with ffmpeg; segment speech with Silero VAD.
   Save segments to `out/vad_segments.json` as `[{start, end}]` in seconds.
   `tests/test_vad.py`: runs on `samples/host_10min.mp4`; asserts ≥ 20 segments, all inside the clip duration,
