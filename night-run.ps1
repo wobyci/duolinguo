@@ -38,6 +38,12 @@ public static extern uint SetThreadExecutionState(uint esFlags);
 $ES_CONTINUOUS = [uint32]"0x80000000"; $ES_SYSTEM_REQUIRED = [uint32]"0x00000001"
 [Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED) | Out-Null
 
+# ---- Use the repo's Python 3.11 venv (CUDA PyTorch) for every python/pip/pytest call ----
+$venv = Join-Path $Repo ".venv"
+if (-not (Test-Path "$venv\Scripts\python.exe")) { throw "Missing $venv. Create it with Python 3.11 first (see CLAUDE.md)." }
+$env:VIRTUAL_ENV = $venv
+$env:PATH = "$venv\Scripts;$env:PATH"
+
 # ---- Stop time ----
 $stopTime = [datetime]::Today.Add([timespan]::Parse($StopAt))
 if ($stopTime -le (Get-Date)) { $stopTime = $stopTime.AddDays(1) }

@@ -8,6 +8,10 @@ This repo is a standalone **GPU sidecar prototype** in Python. It does NOT touch
 AceStudioML app yet. Everything here runs offline on recorded samples first.
 
 Target machine: Windows, NVIDIA RTX 4090-class GPU, CUDA, Python 3.10/3.11.
+Tonight's dev machine: RTX 3060 Laptop GPU with 6 GB VRAM; Python 3.11.9 in `.venv`
+(torch 2.6.0+cu124 already installed; the runner puts `.venv` first on PATH). Keep VRAM use under 6 GB.
+The sample video is portrait 720×1280 @ 25 fps (vertical live-commerce framing). Wherever a task
+says 720p or 1280×720, use the sample's native 720×1280.
 
 Pipeline we are proving:
 

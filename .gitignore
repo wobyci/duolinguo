@@ -1,0 +1,19 @@
+# Raw recordings and prepared samples (large, personal face/voice data: never commit)
+/host_10min.mp4
+/recordings/
+samples/
+*.mp4
+*.mov
+*.wav
+
+# Generated
+out/
+models/
+logs/
+bench/results/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
