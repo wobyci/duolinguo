@@ -1,14 +1,163 @@
-# night-run.ps1  —— 在独立的 clone 和分支上运行
-$repo = "D:\work\acestudioml-lipsync"
-Set-Location $repo
-New-Item -ItemType Directory -Force logs | Out-Null
-$end = (Get-Date).Date.AddDays(1).AddHours(7)   # 明早 7 点停
+# night-run.ps1
+# Runs Claude Code headless overnight, one TASKS.md task per run, and survives the 5-hour usage limit.
+#
+# What it handles:
+#   - Usage limit hit  -> reads the reset time from Claude's message, sleeps until then (+2 min), continues
+#                         (falls back to 30 -> 60 min back-off if the reset time can't be read)
+#   - Reset time after the stop time -> exits cleanly instead of waiting
+#   - Same task stuck across 4 runs (crash, timeout) -> runner marks it [!] and moves on
+#   - Keeps Windows awake only while this script runs (no power settings changed)
+#
+# Usage (repo root, on branch night/lipsync):
+#   .\night-run.ps1                      # stops at 07:00 tomorrow
+#   .\night-run.ps1 -StopAt "06:30" -Model sonnet
 
-while ((Get-Date) -lt $end) {
-  if (-not (Select-String -Path TASKS.md -Pattern '- \[ \]' -Quiet)) { break }
-  $log = "logs\run-$(Get-Date -Format yyyyMMdd-HHmm).log"
-  claude -p "Read TASKS.md. Take the first unchecked task, implement it, then run its Check command. Only if the check passes: mark it [x], append results to NIGHT_REPORT.md, and git commit. If it fails 3 times, mark it [!] with the reason and move on." `
-    --allowedTools "Read,Edit,Write,Bash(python:*),Bash(pip:*),Bash(pytest:*),Bash(nvidia-smi),Bash(git add:*),Bash(git commit:*)" `
-    --permission-mode acceptEdits *>> $log
-  Start-Sleep -Seconds 300   # 用量额度用完时等一会儿再试
+param(
+    [string] $Repo   = (Get-Location).Path,
+    [string] $StopAt = "07:00",          # local time, next occurrence
+    [string] $Model  = "",               # e.g. "sonnet" to stretch the usage limit further; empty = your default
+    [int]    $MaxStuckRuns = 4
+)
+
+$ErrorActionPreference = "Stop"
+Set-Location $Repo
+New-Item -ItemType Directory -Force -Path "logs" | Out-Null
+$runnerLog = "logs\runner-$(Get-Date -Format yyyyMMdd).log"
+
+function Log([string]$msg) {
+    $line = "[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $msg
+    Write-Host $line
+    Add-Content -Path $runnerLog -Value $line
 }
+
+# ---- Keep the PC awake while this script runs ----
+Add-Type -Namespace Win32 -Name Power -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint SetThreadExecutionState(uint esFlags);
+"@
+$ES_CONTINUOUS = [uint32]"0x80000000"; $ES_SYSTEM_REQUIRED = [uint32]"0x00000001"
+[Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED) | Out-Null
+
+# ---- Stop time ----
+$stopTime = [datetime]::Today.Add([timespan]::Parse($StopAt))
+if ($stopTime -le (Get-Date)) { $stopTime = $stopTime.AddDays(1) }
+Log "Night run started. Stop at $stopTime. Repo: $Repo"
+
+# ---- Helpers ----
+function Get-FirstOpenTask {
+    $m = Select-String -Path "TASKS.md" -Pattern '^\s*- \[ \]\s*(.+)$' | Select-Object -First 1
+    if ($m) { return $m.Matches[0].Groups[1].Value.Trim() } else { return $null }
+}
+
+function Mark-TaskStuck([string]$taskText) {
+    $lines = Get-Content "TASKS.md"
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*- \[ \]' -and $lines[$i].Contains($taskText)) {
+            $lines[$i] = $lines[$i] -replace '- \[ \]', '- [!] STUCK (runner: no progress after repeated runs)'
+            break
+        }
+    }
+    Set-Content -Path "TASKS.md" -Value $lines -Encoding UTF8
+    Add-Content -Path "NIGHT_REPORT.md" -Value "`n- Runner marked as STUCK after $MaxStuckRuns runs without progress: $taskText"
+    git add TASKS.md NIGHT_REPORT.md | Out-Null
+    git commit -m "night: runner marked stuck task" | Out-Null
+}
+
+# Returns a [datetime] to wait until if the output shows a usage limit, otherwise $null
+function Get-LimitResetTime([string]$text) {
+    if ($text -notmatch '(?i)(usage limit|limit reached|rate limit|hour limit|out of (extra )?usage)') { return $null }
+
+    # Format A: "...limit reached|1765245600" (unix seconds)
+    if ($text -match '\|(\d{10})\b') {
+        return [DateTimeOffset]::FromUnixTimeSeconds([int64]$Matches[1]).LocalDateTime
+    }
+    # Format B: "resets 3am", "resets at 3:30 pm"
+    if ($text -match '(?i)resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)') {
+        $h = [int]$Matches[1]; $min = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
+        $ampm = $Matches[3].ToLower()
+        if ($ampm -eq 'pm' -and $h -lt 12) { $h += 12 }
+        if ($ampm -eq 'am' -and $h -eq 12) { $h = 0 }
+        $t = [datetime]::Today.AddHours($h).AddMinutes($min)
+        if ($t -le (Get-Date)) { $t = $t.AddDays(1) }
+        return $t
+    }
+    # Limit detected but no readable time: caller backs off
+    return [datetime]::MinValue
+}
+
+# ---- Main loop ----
+$prompt = @"
+Read TASKS.md and follow its 'Rules for every run' exactly.
+Take the first task marked '- [ ]', implement it, then run its Check command.
+Only if the check passes: mark it [x], append results to NIGHT_REPORT.md, and git commit.
+If it fails 3 times, mark it [!] with the reason in NIGHT_REPORT.md and stop.
+Do only one task in this run.
+"@
+
+$allowed = "Read,Edit,Write,Glob,Grep,Bash(python:*),Bash(pip:*),Bash(pytest:*),Bash(ffmpeg:*),Bash(ffprobe:*),Bash(nvidia-smi),Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git log:*)"
+
+$lastTask = $null
+$sameTaskRuns = 0
+$unknownLimitBackoff = 30   # minutes, doubles to 60 max
+
+while ((Get-Date) -lt $stopTime) {
+    $task = Get-FirstOpenTask
+    if (-not $task) { Log "No open tasks left. Finished."; break }
+
+    if ($task -eq $lastTask) { $sameTaskRuns++ } else { $sameTaskRuns = 1; $lastTask = $task }
+    if ($sameTaskRuns -gt $MaxStuckRuns) {
+        Log "Task stuck after $MaxStuckRuns runs, marking [!]: $task"
+        Mark-TaskStuck $task
+        continue
+    }
+
+    $runLog = "logs\run-$(Get-Date -Format yyyyMMdd-HHmmss).log"
+    Log "Run $sameTaskRuns for task: $task  (log: $runLog)"
+
+    $claudeArgs = @("-p", $prompt, "--allowedTools", $allowed, "--permission-mode", "acceptEdits")
+    if ($Model) { $claudeArgs += @("--model", $Model) }
+
+    $out = & claude @claudeArgs 2>&1 | Out-String
+    $exit = $LASTEXITCODE
+    Set-Content -Path $runLog -Value $out -Encoding UTF8
+    Log "claude exited with code $exit"
+
+    # ---- Usage limit handling ----
+    $reset = Get-LimitResetTime $out
+    if ($reset -ne $null) {
+        if ($reset -eq [datetime]::MinValue) {
+            $reset = (Get-Date).AddMinutes($unknownLimitBackoff)
+            Log "Usage limit hit, reset time not readable. Backing off $unknownLimitBackoff min."
+            $unknownLimitBackoff = [Math]::Min($unknownLimitBackoff * 2, 60)
+        } else {
+            $reset = $reset.AddMinutes(2)
+            $unknownLimitBackoff = 30
+            Log "Usage limit hit. Resets at $reset."
+        }
+        # A limit stop is not the task's fault: don't count it towards 'stuck'
+        $sameTaskRuns = [Math]::Max(0, $sameTaskRuns - 1)
+
+        if ($reset -ge $stopTime) { Log "Reset ($reset) is after stop time ($stopTime). Ending the night."; break }
+
+        while ((Get-Date) -lt $reset) {
+            $left = [int]($reset - (Get-Date)).TotalMinutes
+            Write-Host ("  waiting for usage reset... {0} min left" -f $left)
+            Start-Sleep -Seconds ([Math]::Min(300, [Math]::Max(5, ($reset - (Get-Date)).TotalSeconds)))
+        }
+        continue
+    }
+
+    # ---- Other failures: short pause, then retry (stuck counter protects us) ----
+    if ($exit -ne 0) {
+        Log "Non-limit failure. Waiting 2 min before retry."
+        Start-Sleep -Seconds 120
+    } else {
+        Start-Sleep -Seconds 10
+    }
+}
+
+[Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS) | Out-Null
+$done   = (Select-String -Path "TASKS.md" -Pattern '^\s*- \[x\]').Count
+$failed = (Select-String -Path "TASKS.md" -Pattern '^\s*- \[!\]').Count
+$open   = (Select-String -Path "TASKS.md" -Pattern '^\s*- \[ \]').Count
+Log "Night run ended. Done: $done  Failed/stuck: $failed  Still open: $open"
