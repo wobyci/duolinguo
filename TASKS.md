@@ -59,7 +59,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   and `tests/test_smoke.py` that imports `sidecar` and checks `torch.cuda.is_available()`.
   Check: `pytest -q tests/test_smoke.py`
 
-- [ ] **T2 Sidecar health server**
+- [x] **T2 Sidecar health server**
   `sidecar/server.py`: asyncio WebSocket server on `127.0.0.1:8765`.
   Message `{"cmd":"health"}` returns `{"ok":true,"gpu":<name>,"cuda":<version>,"models":[...]}`.
   `tools/check_health.py` starts the server, sends health, prints the reply, exits 0 only if `ok` and `gpu` are set.
