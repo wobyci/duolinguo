@@ -33,7 +33,29 @@
 - For T5: VAD segments are not script lines. One line can span several segments, and one segment can hold
   more than one line.
 
+## T4 ASR benchmark: done (2026-12-08)
+
+- Added `sidecar/asr.py` (each VAD segment transcribed on its own, English, word timestamps, CUDA fp16) and
+  `bench/asr_bench.py`. Pinned `faster-whisper==1.2.1`, `ctranslate2==4.9.2` and both model commits.
+- Check `python bench/asr_bench.py`: `RTF=0.197` with **`medium`**, `out/transcript.json` written.
+  GPU RTX 3060 Laptop; 91.7 s for 464.8 s of speech in 153 segments (mean 0.60 s per segment);
+  whole-GPU memory 444 MiB before, 3155 MiB peak.
+- `large-v3` just missed the limit: 0.320 on the first run, 0.302 on the second. The bench tries it first every
+  time, so a slightly faster run would pick it and produce a different transcript. `out/transcript.json`
+  records which model wrote it. It should have more headroom on a 4090 (not measured).
+- RTF is measured against speech time (VAD segments), not clip length; model load and one warm-up segment are
+  not timed.
+- Transcript quality is rough (read against the script, not checked by ear). `BrewMate` came out as "brew made"
+  / "Roommate", "burrs" as "Brurus" / "bros", and one "30 days" as "13 days". Segment 131 (0.3 s,
+  "Thanks for watching!") looks like a Whisper hallucination. Accuracy of `large-v3` was not compared.
+- For T5: segments are often fragments of a line, so match on a rolling window. The recording has one pass
+  through the script, then repeated lines from about 457 s, with ad-libs (a cat, a dog).
+- `samples/script_en.txt` has 70 lines (CLAUDE.md says 68).
+
 ## Licences
 
+- faster-whisper `medium` and `large-v3` (Hugging Face `Systran/faster-whisper-medium` @ `08e178d4`,
+  `Systran/faster-whisper-large-v3` @ `edaa852e`, conversions of OpenAI Whisper): MIT per the model cards,
+  commercial use allowed.
 - Silero VAD, from the `silero-vad` 6.3 package (`silero_vad.jit`, copied to `models/`): MIT, commercial use
   allowed (keep the copyright notice).

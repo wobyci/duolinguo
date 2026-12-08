@@ -74,7 +74,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   none overlapping, total speech ≥ 40 % of the clip.
   Check: `pytest -q tests/test_vad.py`
 
-- [ ] **T4 ASR benchmark (faster-whisper, CUDA fp16)**
+- [x] **T4 ASR benchmark (faster-whisper, CUDA fp16)**
   `sidecar/asr.py`: transcribe VAD segments with faster-whisper (try `large-v3`, fall back to `medium`
   if too slow), English, word timestamps. Save `out/transcript.json`.
   `bench/asr_bench.py`: prints model, GPU, real-time factor (processing time / audio time).

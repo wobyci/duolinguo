@@ -12,20 +12,40 @@ websockets==15.0.1
 # Voice activity detection (also needs ffmpeg/ffprobe on PATH)
 silero-vad==6.3
 
+# Speech recognition (uses the CUDA libraries bundled with torch)
+faster-whisper==1.2.1
+ctranslate2==4.9.2
+
 # Tests
 pytest==8.3.4
 
 # Dependencies of the above
+anyio==4.16.0
+av==18.1.1
+click==8.5.1
 colorama==0.4.6
 filelock==4.2.4
+flatbuffers==25.12.19
 fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.1
+httpx2==2.18.1
+huggingface_hub==2.6.0
+idna==3.21
 iniconfig==2.3.1
 Jinja2==3.1.6
 MarkupSafe==3.0.3
 mpmath==1.3.0
 networkx==3.6.1
+onnxruntime==1.32.0
 packaging==26.4
 pluggy==1.7.0
+protobuf==7.36.2
+PyYAML==6.0.4
 setuptools==65.5.0
 sympy==1.13.1
+tokenizers==0.23.3
+tqdm==4.70.1
+truststore==0.10.5
 typing_extensions==4.16.0
