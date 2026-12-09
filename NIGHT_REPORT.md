@@ -586,3 +586,36 @@
   frame), wall clock 36.0 ms per frame. VRAM peak 7824 MiB torch reserved (budget 20480).
 - Added/changed: `tools/render_lipsync_preview.py` only. No new packages or models. All 108 tests pass (laptop-5090).
 - Not run on laptop-3060.
+
+## T23 Language setting for the dub pipeline: done (2026-12-09)
+
+- **Check passed** (laptop-5090): `pytest -q` 138 passed, 2 skipped (the two new tests that read `out/script_zh.json` /
+  `out/script_zh_fit.json` skip until T24/T26 make them). `python bench/fit_bench.py` and `python bench/fit_bench.py --lang ko`
+  both print `placements=90`, `out_of_range=4`, `late_over_0.5s=2` (and `before (tts_ko): placements=90 out_of_range=34
+  late_over_0.5s=7`, as before). One check run. The work was started in a run that hit the usage limit before its check;
+  this run reviewed it and ran the check.
+- New `sidecar/languages.py` (no torch): a `Language` interface with `instruction`, `spoken_form`, `syllables` /
+  `is_spoken`, `units_per_s` (speaking-rate limits), the faster-whisper code, and `paths` (every language-dependent output
+  file). `Korean` holds what was in `sidecar/tts.py`, unchanged; `Mandarin` is new. `ko` keeps every old file name
+  (including `dub_mix.wav`, `dub_placements.json`, `lipsync_hands_t20.jpg`, `tts_check.json`); `zh` uses the `_zh` names
+  from the task, plus `lipsync_hands_zh.jpg` and `tts_check_zh[_fit].json`. `stale_fit_audio` moved there from
+  `tools/render_dub_preview.py` so `bench/fit_bench.py` no longer imports the Korean fit tool.
+- `sidecar/tts.py`: `CloneTTS(lang)` (each language registers its own speaker id, because CosyVoice stores the
+  instruction with the speaker); `KoreanTTS` stays as the Korean subclass, and `spoken_form`, `syllables`,
+  `speech_problem` take an optional `lang` defaulting to `ko`.
+- Mandarin `spoken_form`: numbers read in Chinese (`39.99英镑` → 三十九点九九英镑, `2年` → 两年, `100单` → 一百单, `200` → 两百,
+  `25,000` → 两万五千, `1005` → 一千零五, `50%` → 百分之五十). A lone 2 becomes 两 only before a measure word in a fixed list
+  (年, 个, 小时, 英镑, 杯, 单 ...) and not after 第. `BrewMate` and `USB-C` stay in Latin letters (CosyVoice 2 reads English
+  inside Mandarin; T25 will show whether that holds). Syllables = Chinese characters. Speaking-rate limits for Mandarin
+  are the same 2–9 units/s as Korean for now; T25 should check them against real takes. The instruction
+  (`请用普通话朗读这句话。`) is a first guess worded like the Korean one; T25 chooses between it and cross-lingual mode.
+- `--lang ko|zh` (default `ko`) in `bench/tts_bench.py`, `tools/check_tts.py`, `bench/fit_bench.py`,
+  `tools/render_dub_preview.py`, `tools/render_lipsync_preview.py`. Placement keys are `mandarin_start/end` for `zh`
+  (`korean_start/end` unchanged). `psnr_vs_t20` prints `n/a` for `zh` (the T20 reference is Korean). With no Mandarin
+  files yet, the `zh` runs stop with a message and exit 1 (checked for `fit_bench` and `render_lipsync_preview`).
+- Tests: Mandarin cases added to `tests/test_tts_text.py` as new tests (26 `spoken_form` cases, character counting,
+  `speech_problem`, Korean-is-default, path names); the existing tests are unchanged.
+- No Korean output was re-rendered. No new packages or models.
+- **Note for Jun:** viewers in mainland China fall under China's own rules for labelling AI-generated content. Not
+  researched or decided here (as the task says); the Mandarin previews will carry the same "AI-generated" label as Korean.
+- Not run on laptop-3060 (nothing in this task depends on VRAM).

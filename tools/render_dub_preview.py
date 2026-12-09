@@ -1,27 +1,32 @@
-"""Offline preview of the Korean dub (voice only).
+"""Offline preview of the dub (voice only), Korean or Mandarin.
 
-Run:  python tools/render_dub_preview.py                       (fitted lines, out/tts_ko_fit/)
+Run:  python tools/render_dub_preview.py                       (Korean, fitted lines, out/tts_ko_fit/)
       python tools/render_dub_preview.py --audio-dir out/tts_ko (the first draft, as in T9)
-Needs out/transcript.json, the Korean wavs and samples/host_10min.mp4.
-out/tts_ko_fit/ comes from python tools/make_script_ko_fit.py.
+      python tools/render_dub_preview.py --lang zh             (Mandarin, out/tts_zh_fit/)
+Needs out/transcript.json, the dubbed wavs and samples/host_10min.mp4.
+out/tts_ko_fit/ comes from python tools/make_script_ko_fit.py (Mandarin:
+tools/make_script_zh_fit.py).
 
-Each script line the follower finds gets its Korean wav, stretched towards the
-duration of the English line and placed at the English start time. Two Korean
+Each script line the follower finds gets its dubbed wav, stretched towards the
+duration of the English line and placed at the English start time. Two dubbed
 lines never play at once: if one is still playing when the next is due, the next
 waits. The original audio is at -20 dB under the dub; unmatched (ad-lib) speech
-stays at full level, even where the end of a Korean line runs into it.
+stays at full level, even where the end of a dubbed line runs into it.
 
 The video is re-encoded with NVENC so every frame carries the same "AI-generated"
 label as tools/render_lipsync_preview.py (sidecar/label.py); 25 fps and the frame
 count are kept.
 
 Writes out/dub_preview.mp4, out/dub_voice_ko.wav (the Korean voice alone, on the
-clip's timeline), out/dub_mix.wav and out/dub_placements.json.
+clip's timeline), out/dub_mix.wav and out/dub_placements.json. With --lang zh:
+out/dub_preview_zh.mp4, out/dub_voice_zh.wav, out/dub_mix_zh.wav and
+out/dub_placements_zh.json, whose start/end keys are mandarin_start/mandarin_end
+(korean_start/korean_end for Korean).
 
 Prints, besides the T9 figures:
-  audio_dir       which Korean wavs were used
+  audio_dir       which dubbed wavs were used
   out_of_range    placements whose stretch ratio was clamped to 0.80-1.25 (as bench/fit_bench.py)
-  late_over_0.5s  Korean lines starting more than 0.5 s after the English one (as bench/fit_bench.py)
+  late_over_0.5s  dubbed lines starting more than 0.5 s after the English one (as bench/fit_bench.py)
   adlib_dubbed    placements whose English span overlaps ADLIB_SPANS of bench/follower_latency.py
 """
 
@@ -41,13 +46,14 @@ import soundfile  # noqa: E402
 import soxr  # noqa: E402
 
 from follower_latency import ADLIB_SPANS  # noqa: E402
+from sidecar import languages  # noqa: E402
 from sidecar.label import add_label  # noqa: E402
 from sidecar.script_follower import follow, load_script  # noqa: E402
 from sidecar.stretch import stretch  # noqa: E402
 
 VIDEO = ROOT / "samples" / "host_10min.mp4"
 OUT_DIR = ROOT / "out"
-DEFAULT_AUDIO_DIR = OUT_DIR / "tts_ko_fit"
+DEFAULT_AUDIO_DIR = OUT_DIR / "tts_ko_fit"     # Korean; each language's is languages.get(code).paths.tts_fit
 SAMPLE_RATE = 48000  # the sample clip's own rate
 FPS = 25
 
@@ -55,7 +61,7 @@ DUCK_GAIN = 10 ** (-20 / 20)
 # Fade into and out of the ducked level. It lies inside the ducked stretch, so
 # unmatched speech is never touched.
 RAMP_S = 0.04
-# Pause kept between two Korean lines when the second one has to wait.
+# Pause kept between two dubbed lines when the second one has to wait.
 MIN_GAP_S = 0.10
 MAX_PEAK = 0.98
 MAX_DURATION_DIFF_S = 1.0
@@ -114,8 +120,10 @@ def speech_level(samples: np.ndarray) -> float:
 
 
 def place_lines(matched: list[dict], total: int, level: float,
-                tts_dir: Path = OUT_DIR / "tts_ko") -> tuple[np.ndarray, list[dict]]:
-    """Build the Korean voice track and say where each line went."""
+                tts_dir: Path = OUT_DIR / "tts_ko", key: str = "korean") -> tuple[np.ndarray, list[dict]]:
+    """Build the dubbed voice track and say where each line went.
+
+    `key` names the dubbed line's start and end in each placement (korean_start, ...)."""
     voice = np.zeros(total, dtype=np.float32)
     placements = []
     free_from = 0  # first sample at which the next line may start
@@ -141,8 +149,8 @@ def place_lines(matched: list[dict], total: int, level: float,
             "confidence": result["confidence"],
             "english_start": result["start"],
             "english_end": result["end"],
-            "korean_start": round(first / SAMPLE_RATE, 3),
-            "korean_end": round((first + len(kept)) / SAMPLE_RATE, 3),
+            f"{key}_start": round(first / SAMPLE_RATE, 3),
+            f"{key}_end": round((first + len(kept)) / SAMPLE_RATE, 3),
             "delay": round((first - due) / SAMPLE_RATE, 3),
             "ratio": round(stretched.ratio, 3),
             "clamped": stretched.clamped,
@@ -175,17 +183,6 @@ def adlib_dubbed(placements: list[dict]) -> int:
     return sum(any(min(p["english_end"], end) - max(p["english_start"], start) > 0
                    for start, end in ADLIB_SPANS)
                for p in placements)
-
-
-def stale_fit_audio(audio_dir: Path) -> list[int]:
-    """For out/tts_ko_fit: lines whose wav is missing or was made from other wording."""
-    sys.path.insert(0, str(ROOT / "tools"))
-    import make_script_ko_fit as fit  # noqa: PLC0415  (pulls in the TTS module; only needed here)
-    if audio_dir.resolve() != fit.TTS_DIR.resolve():
-        return []
-    done = fit.load_manifest().get("audio", {})
-    return [e["line_id"] for e in fit.read_json(fit.OUT_PATH)
-            if done.get(str(e["line_id"])) != e["ko"] or not (audio_dir / f"{e['line_id']}.wav").exists()]
 
 
 def encode_labelled(video: Path, mix_wav: Path, target: Path) -> int:
@@ -242,15 +239,24 @@ def gpu_name() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--audio-dir", type=Path, default=DEFAULT_AUDIO_DIR,
-                        help="Korean wavs, one <line_id>.wav per script line (default out/tts_ko_fit)")
+    languages.add_argument(parser)
+    parser.add_argument("--audio-dir", type=Path, default=None,
+                        help="dubbed wavs, one <line_id>.wav per script line "
+                             "(default out/tts_<lang>_fit: out/tts_ko_fit, out/tts_zh_fit)")
     args = parser.parse_args()
-    audio_dir = args.audio_dir if args.audio_dir.is_absolute() else (ROOT / args.audio_dir)
+    lang = languages.get(args.lang)
+    paths = lang.paths
+    if args.audio_dir is None:
+        audio_dir = paths.tts_fit
+    else:
+        audio_dir = args.audio_dir if args.audio_dir.is_absolute() else (ROOT / args.audio_dir)
     try:
         shown = audio_dir.resolve().relative_to(ROOT).as_posix()
     except ValueError:
         shown = str(audio_dir)
     print(f"GPU={gpu_name()} (NVENC encode; placement and stretching on the CPU)")
+    if lang.code != languages.DEFAULT:
+        print(f"lang={lang.code} ({lang.name})")
     print(f"audio_dir={shown}")
 
     transcript = json.loads((OUT_DIR / "transcript.json").read_text(encoding="utf-8"))
@@ -265,11 +271,14 @@ def main() -> int:
 
     missing = sorted({r["line_id"] for r in matched if not (audio_dir / f"{r['line_id']}.wav").exists()})
     if missing:
-        print(f"missing Korean wavs in {shown} for lines {missing}")
+        print(f"missing {lang.name} wavs in {shown} for lines {missing}")
         return 1
-    stale = stale_fit_audio(audio_dir)
+    stale = languages.stale_fit_audio(lang, audio_dir)
+    if stale is None:
+        print(f"{paths.script_fit} not found, so the wavs in {shown} cannot be checked (run python {lang.fit_tool})")
+        return 1
     if stale:
-        print(f"audio out of date for lines {stale} (run python tools/make_script_ko_fit.py)")
+        print(f"audio out of date for lines {stale} (run python {lang.fit_tool})")
         return 1
 
     video_s = probe_durations(VIDEO)["video"]
@@ -277,24 +286,25 @@ def main() -> int:
     original = read_original(VIDEO, OUT_DIR / "audio_48k.wav", total)
 
     english = span_mask([(r["start"], r["end"]) for r in matched], total)
-    voice, placements = place_lines(matched, total, speech_level(original[english]), tts_dir=audio_dir)
+    voice, placements = place_lines(matched, total, speech_level(original[english]), tts_dir=audio_dir,
+                                    key=lang.dub_key)
 
-    korean = span_mask([(p["korean_start"], p["korean_end"]) for p in placements], total)
+    dubbed = span_mask([(p[f"{lang.dub_key}_start"], p[f"{lang.dub_key}_end"]) for p in placements], total)
     adlib = span_mask([(r["start"], r["end"]) for r in unmatched], total)
-    gain = duck_gain((english | korean) & ~adlib)
+    gain = duck_gain((english | dubbed) & ~adlib)
     mix = original * gain + voice
     clipped = int(np.count_nonzero(np.abs(mix) > 1.0))
     mix = np.clip(mix, -1.0, 1.0).astype(np.float32)
 
-    voice_wav = OUT_DIR / "dub_voice_ko.wav"
-    mix_wav = OUT_DIR / "dub_mix.wav"
+    voice_wav = paths.dub_voice
+    mix_wav = paths.dub_mix
     soundfile.write(voice_wav, voice, SAMPLE_RATE, subtype="PCM_16")
     soundfile.write(mix_wav, mix, SAMPLE_RATE, subtype="PCM_16")
-    (OUT_DIR / "dub_placements.json").write_text(
+    paths.dub_placements.write_text(
         json.dumps(placements, indent=1, ensure_ascii=False), encoding="utf-8")
 
     # Write beside the target and move it into place, so a failed run leaves no half file behind.
-    preview = OUT_DIR / "dub_preview.mp4"
+    preview = paths.dub_preview
     partial = preview.with_name(f"{preview.stem}.partial.mp4")
     started = time.perf_counter()
     encoded = encode_labelled(VIDEO, mix_wav, partial)
@@ -311,9 +321,9 @@ def main() -> int:
           f"too_short={sum(p['clamped'] and p['ratio'] > 1 for p in placements)}")
     print(f"delayed={len(delays)} max_delay={max(delays, default=0):.2f}s "
           f"cut_at_clip_end={sum(p['cut_off'] for p in placements):.2f}s")
-    print(f"korean={korean.sum() / SAMPLE_RATE:.1f}s adlib={adlib.sum() / SAMPLE_RATE:.1f}s "
-          f"korean_over_adlib={(korean & adlib).sum() / SAMPLE_RATE:.1f}s clipped_samples={clipped}")
-    untouched = adlib & ~korean
+    print(f"{lang.dub_key}={dubbed.sum() / SAMPLE_RATE:.1f}s adlib={adlib.sum() / SAMPLE_RATE:.1f}s "
+          f"{lang.dub_key}_over_adlib={(dubbed & adlib).sum() / SAMPLE_RATE:.1f}s clipped_samples={clipped}")
+    untouched = adlib & ~dubbed
     changed = float(np.abs(mix[untouched] - original[untouched]).max()) if untouched.any() else 0.0
     print(f"adlib audio without dub: max_change={changed:.6f}")
     print(f"placements={len(placements)}")

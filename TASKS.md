@@ -287,7 +287,7 @@ language, and every Korean file name stays as it is. No new models: CosyVoice 2 
 Mandarin, and MuseTalk is driven by audio, not language. Viewers in mainland China fall under China's own rules for
 labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research or decide it.
 
-- [ ] **T23 Language setting for the dub pipeline** `model=opus effort=high`
+- [x] **T23 Language setting for the dub pipeline** `model=opus effort=high`
   Make the language a setting (`--lang ko|zh`, default `ko`) in `bench/tts_bench.py`, `tools/check_tts.py`,
   `bench/fit_bench.py`, `tools/render_dub_preview.py` and `tools/render_lipsync_preview.py`. Paths: `ko` keeps
   every current name; `zh` uses `out/script_zh.json`, `out/script_zh_fit.json`, `out/tts_zh/`, `out/tts_zh_fit/`,

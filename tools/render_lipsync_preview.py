@@ -1,12 +1,14 @@
-"""Offline preview of the Korean dub with lip sync: the first 2 minutes of the sample clip.
+"""Offline preview of the dub with lip sync: the first 2 minutes of the sample clip.
 
-Run:  python tools/render_lipsync_preview.py
-Needs the outputs of tools/render_dub_preview.py (out/dub_voice_ko.wav,
-out/dub_mix.wav, out/dub_placements.json), out/transcript.json and the MuseTalk
-weights (python tools/setup_musetalk.py).
+Run:  python tools/render_lipsync_preview.py              (Korean)
+      python tools/render_lipsync_preview.py --lang zh    (Mandarin)
+Needs the outputs of tools/render_dub_preview.py (Korean: out/dub_voice_ko.wav,
+out/dub_mix.wav, out/dub_placements.json; Mandarin: out/dub_voice_zh.wav,
+out/dub_mix_zh.wav, out/dub_placements_zh.json), out/transcript.json and the
+MuseTalk weights (python tools/setup_musetalk.py).
 
 Per frame: decode, face track and crop, look for a hand over the mouth, MuseTalk
-driven by the Korean voice track, blend into the frame, encode. Where the Korean
+driven by the dubbed voice track, blend into the frame, encode. Where the dubbed
 voice is silent MuseTalk gets silence, so the mouth does not keep following the
 ducked English. Where unmatched (ad-lib) speech plays in English with no dub
 over it, the camera picture is kept, fading over a few frames. The same happens
@@ -52,6 +54,8 @@ YuNet was fastest with 8 on its own, and the other stages need cores too.
 
 Writes out/lipsync_preview.mp4 with the dubbed audio (out/dub_mix.wav), and
 out/lipsync_hands_t20.jpg: camera above, preview below, four frames around 0:22.
+With --lang zh: out/lipsync_preview_zh.mp4 (audio out/dub_mix_zh.wav) and
+out/lipsync_hands_zh.jpg; the Korean files are not touched.
 
 covered_frames counts the frames where the switch kept the camera picture whole
 because of a hand (switch weight 0); frames fading into or out of it are counted
@@ -68,9 +72,11 @@ separately and are not part of the pipeline fps.
 
 psnr_vs_t20 compares the frames at 0:10, 0:30, 1:00 and 1:30 with
 out/lipsync_preview_t20.mp4 (the T20 render, made one stage at a time) and
-prints the lowest of the four; inf means the pixels are identical.
+prints the lowest of the four; inf means the pixels are identical. The T20
+render is Korean, so for other languages it prints n/a.
 """
 
+import argparse
 import json
 import math
 import subprocess
@@ -87,7 +93,7 @@ import soundfile  # noqa: E402
 import soxr  # noqa: E402
 import torch  # noqa: E402
 
-from sidecar import face_track, lipsync, machine, occlusion  # noqa: E402
+from sidecar import face_track, languages, lipsync, machine, occlusion  # noqa: E402
 from sidecar.blend import Blender  # noqa: E402
 from sidecar.label import LABEL, add_label  # noqa: E402,F401
 from sidecar.script_follower import follow, load_script  # noqa: E402
@@ -95,13 +101,15 @@ from sidecar.stages import Stages  # noqa: E402
 
 VIDEO = ROOT / "samples" / "host_10min.mp4"
 OUT_DIR = ROOT / "out"
-VOICE = OUT_DIR / "dub_voice_ko.wav"
-MIX = OUT_DIR / "dub_mix.wav"
-PLACEMENTS = OUT_DIR / "dub_placements.json"
 TRANSCRIPT = OUT_DIR / "transcript.json"
-PREVIEW = OUT_DIR / "lipsync_preview.mp4"
-HANDS_SHEET = OUT_DIR / "lipsync_hands_t20.jpg"
-REFERENCE = OUT_DIR / "lipsync_preview_t20.mp4"
+REFERENCE = OUT_DIR / "lipsync_preview_t20.mp4"    # Korean
+# The files that depend on the language; Korean unless main() is given --lang (see use_language).
+LANG = languages.KOREAN
+VOICE = LANG.paths.dub_voice            # out/dub_voice_ko.wav
+MIX = LANG.paths.dub_mix                # out/dub_mix.wav
+PLACEMENTS = LANG.paths.dub_placements  # out/dub_placements.json
+PREVIEW = LANG.paths.lipsync_preview    # out/lipsync_preview.mp4
+HANDS_SHEET = LANG.paths.lipsync_hands  # out/lipsync_hands_t20.jpg
 LABELS = ROOT / "tests" / "occlusion_labels.json"
 
 SECONDS = 120
@@ -115,6 +123,15 @@ CV_THREADS = 8      # OpenCV threads, shared by the face tracker, the crops and 
 QUEUE_BATCHES = 2   # batches of frames that may wait between two stages
 STAGES = ("decode", "face_track", "occlusion", "audio_features", "dub_weights",
           "musetalk", "blend", "encode")
+
+
+def use_language(code: str) -> None:
+    """Point the language-dependent file names at `code`."""
+    global LANG, VOICE, MIX, PLACEMENTS, PREVIEW, HANDS_SHEET
+    LANG = languages.get(code)
+    paths = LANG.paths
+    VOICE, MIX, PLACEMENTS = paths.dub_voice, paths.dub_mix, paths.dub_placements
+    PREVIEW, HANDS_SHEET = paths.lipsync_preview, paths.lipsync_hands
 
 
 def gpu_name() -> str:
@@ -164,8 +181,9 @@ def dub_weights(frames: int) -> np.ndarray:
     for result in results:
         if result["line_id"] is None:
             adlib |= (times >= result["start"]) & (times < result["end"])
+    start, end = f"{LANG.dub_key}_start", f"{LANG.dub_key}_end"
     for placement in placements:    # where the dub runs into an ad-lib, the lips follow the dub
-        adlib &= ~((times >= placement["korean_start"]) & (times < placement["korean_end"]))
+        adlib &= ~((times >= placement[start]) & (times < placement[end]))
 
     kept = np.flatnonzero(adlib)
     if not len(kept):
@@ -175,7 +193,7 @@ def dub_weights(frames: int) -> np.ndarray:
 
 
 def voice_samples() -> np.ndarray:
-    """The Korean voice at the model's rate, with a second extra as context for the last frames."""
+    """The dubbed voice at the model's rate, with a second extra as context for the last frames."""
     rate = soundfile.info(VOICE).samplerate
     samples, _ = soundfile.read(VOICE, dtype="float32", frames=(SECONDS + 1) * rate)
     return soxr.resample(samples, rate, lipsync.SAMPLE_RATE).astype(np.float32)
@@ -433,6 +451,9 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def compare_with_reference(width: int, height: int) -> None:
+    if LANG is not languages.KOREAN:
+        print(f"psnr_vs_t20=n/a ({REFERENCE.relative_to(ROOT)} is the Korean render)")
+        return
     if not REFERENCE.exists():
         print(f"psnr_vs_t20=n/a ({REFERENCE.relative_to(ROOT)} not found)")
         return
@@ -446,11 +467,17 @@ def compare_with_reference(width: int, height: int) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    languages.add_argument(parser)
+    use_language(parser.parse_args().lang)
     missing = [p for p in (VIDEO, VOICE, MIX, PLACEMENTS, TRANSCRIPT) if not p.exists()]
     if missing:
-        print(f"missing {[str(p) for p in missing]} (run python tools/render_dub_preview.py)")
+        rerun = "" if LANG is languages.KOREAN else f" --lang {LANG.code}"
+        print(f"missing {[str(p) for p in missing]} (run python tools/render_dub_preview.py{rerun})")
         return 1
     print(f"GPU={gpu_name()}")
+    if LANG is not languages.KOREAN:
+        print(f"lang={LANG.code} ({LANG.name})")
     width, height = video_size()
     source = source_frame_count()
     print(f"source={width}x{height} @ {FPS}fps first {SECONDS}s = {source} frames")

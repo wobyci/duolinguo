@@ -1,8 +1,9 @@
-"""Generate the Korean line for every script entry and measure the speed.
+"""Generate the dubbed line for every script entry and measure the speed.
 
-Run:  python bench/tts_bench.py
+Run:  python bench/tts_bench.py [--lang ko|zh]     (default ko)
 
-Writes out/tts_ko/<line_id>.wav (24 kHz mono) from out/script_ko.json.
+Writes out/tts_ko/<line_id>.wav (24 kHz mono) from out/script_ko.json, or with
+--lang zh out/tts_zh/<line_id>.wav from out/script_zh.json.
 RTF = synthesis time / length of the audio made. The printed RTF is the average
 over lines. Model load, voice prompt setup and one warm-up line are not timed.
 A line fails if synthesis raises, which includes every take looking broken
@@ -10,6 +11,7 @@ A line fails if synthesis raises, which includes every take looking broken
 towards the line's synthesis time.
 """
 
+import argparse
 import json
 import sys
 import time
@@ -21,33 +23,41 @@ import soundfile  # noqa: E402
 import torch  # noqa: E402
 from asr_bench import VramPeak, nvidia_smi  # noqa: E402
 
-from sidecar import audio, tts  # noqa: E402
+from sidecar import languages, tts  # noqa: E402
 
 RTF_LIMIT = 0.5
-SCRIPT_KO = audio.OUT_DIR / "script_ko.json"
-TTS_DIR = audio.OUT_DIR / "tts_ko"
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    languages.add_argument(parser)
+    args = parser.parse_args()
+    lang = languages.get(args.lang)
+    script, tts_dir = lang.paths.script, lang.paths.tts
+
     sys.stdout.reconfigure(encoding="utf-8")
     print(f"GPU={nvidia_smi('name')}")
-    lines = json.loads(SCRIPT_KO.read_text(encoding="utf-8"))
-    TTS_DIR.mkdir(parents=True, exist_ok=True)
-    for old in TTS_DIR.glob("*.wav"):  # never leave a stale line for later steps
+    print(f"lang={lang.code} ({lang.name}) script={script.name} out={tts_dir.name}/")
+    if not script.exists():
+        print(f"{script} not found")
+        return 1
+    lines = json.loads(script.read_text(encoding="utf-8"))
+    tts_dir.mkdir(parents=True, exist_ok=True)
+    for old in tts_dir.glob("*.wav"):  # never leave a stale line for later steps
         old.unlink()
 
     results, failed, retried = [], [], []
     idle_mib = int(nvidia_smi("memory.used"))
     with VramPeak() as vram:
         started = time.perf_counter()
-        engine = tts.KoreanTTS()
+        engine = tts.CloneTTS(lang)
         load_s = time.perf_counter() - started
-        engine.synthesize(lines[0]["ko"])  # warm-up
+        engine.synthesize(lines[0][lang.field])  # warm-up
 
         for line in lines:
             try:
                 started = time.perf_counter()
-                speech = engine.synthesize(line["ko"], seed=tts.SEED + line["line_id"])
+                speech = engine.synthesize(line[lang.field], seed=tts.SEED + line["line_id"])
                 torch.cuda.synchronize()
                 took_s = time.perf_counter() - started
                 seconds = len(speech) / engine.sample_rate
@@ -57,7 +67,7 @@ def main() -> int:
                 failed.append(line["line_id"])
                 print(f"line {line['line_id']} failed: {error!r}")
                 continue
-            soundfile.write(TTS_DIR / f"{line['line_id']}.wav", speech.clamp(-1, 1).numpy(),
+            soundfile.write(tts_dir / f"{line['line_id']}.wav", speech.clamp(-1, 1).numpy(),
                             engine.sample_rate, subtype="PCM_16")
             results.append((line["line_id"], took_s, seconds))
 
