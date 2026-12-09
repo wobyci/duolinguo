@@ -243,7 +243,7 @@ misses by a small margin, run it again before counting it as a failure.
   Check: `python tools/render_dub_preview.py` exits 0 and prints `audio_dir=out/tts_ko_fit`, `out_of_range` ≤ 18,
   `late_over_0.5s` ≤ 2 and `adlib_dubbed=0`
 
-- [ ] **T20 Lip-sync preview with the covered-mouth switch**
+- [!] **T20 Lip-sync preview with the covered-mouth switch** (covered_0:21-0:23=22 on laptop-5090, needs 40; T17's own labels mark 16 of those 50 frames `clear`; see NIGHT_REPORT.md)
   Re-render `out/lipsync_preview.mp4` with `python tools/render_lipsync_preview.py`, now that it has the T17
   occlusion switch and T19's dub track. Make it print `covered_frames=` (frames where the camera picture was kept
   because of a hand or object) and `covered_0:21-0:23=` (of the 50 frames from 0:21.00 to 0:23.00). Save
@@ -251,7 +251,7 @@ misses by a small margin, run it again before counting it as a failure.
   Check: the script exits 0, prints `source_frames=3000 output_frames=3000`, per-stage timings, and
   `covered_0:21-0:23` ≥ 40
 
-- [ ] **T21 Live ASR input for the script follower**
+- [x] **T21 Live ASR input for the script follower**
   T15 made the follower decide in time, but assumed each word arrives the moment it is spoken. Add
   `sidecar/live_asr.py`: audio arrives in 0.5 s chunks; faster-whisper on a rolling window with a word-agreement
   rule (a word is final once two passes agree on it), feeding `ScriptFollower` live mode word by word.

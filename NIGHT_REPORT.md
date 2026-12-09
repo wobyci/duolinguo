@@ -436,3 +436,79 @@
 - Frame at 0:30 checked by eye: label visible top-left (`out/dub_preview_label_t19.jpg`).
 - New outputs overwrite `out/dub_voice_ko.wav`, `out/dub_mix.wav` and `out/dub_placements.json`, which T20 uses for the
   lip-sync preview. No new packages or models.
+
+## T20 Lip-sync preview with the covered-mouth switch: NOT PASSED, marked [!] (2026-12-09)
+
+- **The threshold cannot be reached without false positives.** Check `python tools/render_lipsync_preview.py` (laptop-5090):
+  exit 0, `source_frames=3000 output_frames=3000`, per-stage timings printed, but **`covered_0:21-0:23=22`** (needs ≥ 40).
+  Run once. A second run would not help, because the count does not depend on timing.
+- Why 40 cannot be reached honestly: of the 50 frames 525-574, T17's committed labels (`tests/occlusion_labels.json`)
+  mark only 525-528 and 558-572 as `covered` (19 frames) and **532-536 and 542-552 as `clear` (16 frames)**. The frames
+  confirm this: from about 0:21.2 to 0:22.1 the hand is up by the ear or out in front of the chest, away from the mouth
+  (`out/lipsync_hands_t20.jpg`, column 2 = frame 545). Reaching 40 would mean keeping the camera picture on clear frames
+  where the mouth is in plain view, which contradicts T17's labels. The threshold probably assumed the hand stays at the
+  mouth for all 2 s. A fair limit for this window is about 20 (19 labelled frames plus the switch hold).
+- Detector check on that window (laptop-5090, separate probe): the palm is found in every frame. From 530 to 552 its
+  skeleton falls outside the repainted area (0 pixels inside, 150 needed), so not flagging those frames is correct.
+  Pitfall: a first comparison sheet seemed to show the hand at the mouth for the whole window. That was an ffmpeg
+  `select` artefact (it repeated frame 525). With `-fps_mode passthrough` the frames match the labels.
+- Added to `tools/render_lipsync_preview.py` (not committed): `covered_frames=` (switch weight 0 because of a hand),
+  `covered_fade_frames=` (crossfading in or out), `covered_0:21-0:23=`, and `out/lipsync_hands_t20.jpg` (camera above,
+  preview below, frames 530 / 545 / 560 / 570, the same 360×400 tiles as `out/lipsync_hands.jpg`).
+- Results (laptop-5090, MuseTalk 1.5, full VAE, fp16, 256×256, batch 16): face detected 3000/3000, detector flagged
+  162 frames, **`covered_frames=163`**, `covered_fade_frames=72`, camera kept on 186 frames in total (including ad-libs),
+  2814 frames dubbed. The sheet shows the switch working: at 560 and 570 the fingers on the lips are intact (camera
+  picture), and at 545 the generated mouth is used. At 530 the picture is still crossfading back after 525-528.
+- Speed (laptop-5090, ms/frame): decode 3.3, face track 9.8, occlusion 9.3, audio features 0.1, MuseTalk 37.3, blend +
+  label 4.4, encode 2.3, other 0.7, total 67.3, so **`pipeline_fps=14.9`** (laptop-3060 in T13: 6.6, before occlusion
+  existed). Load + CUDA graphs 24.9 s (not counted). VRAM peak 7780 MiB (torch reserved), under the 20480 MiB budget.
+  Face tracking is close to its stand-alone 8 ms (T10, laptop-3060) here. Occlusion (9.3 ms, onnxruntime on CPU) is new
+  and runs in series with everything else. T22 has to overlap both with MuseTalk.
+- `out/lipsync_preview.mp4` was re-rendered with T19's dub track and the occlusion switch. This is the render that T22
+  should save as `out/lipsync_preview_t20.mp4`. **Jun: please watch 0:20-0:24** (the switch around the hands).
+- No new packages or models. Not committed, because the check did not pass.
+
+## T21 Live ASR input for the script follower: done (2026-12-09)
+
+- **Check passed** (laptop-5090): `python bench/live_asr.py` printed **`median_delay=0.77`** (≤ 2.0), `p90_delay=3.12`
+  (max 5.12), **`lines=70`** (≥ 65), **`false_adlib=0`**, **`rtf=0.295`** (≤ 0.5), `model=medium`. One check run.
+- The code was written in the previous T21 run, which hit the 5-hour usage limit before it wrote anything here. It ran
+  the bench while developing; its last saved output (slightly older code) gave median 0.78, p90 3.20, lines 70,
+  false_adlib 0 (laptop-5090). This run reviewed the code and ran the check without changing it.
+- Added `sidecar/live_asr.py`, `bench/live_asr.py` and `tests/test_live_asr.py` (7 tests on the CPU, with stand-ins for
+  Whisper and Silero). No new packages or models: faster-whisper `medium` and Silero VAD are already under Licences.
+- How it works: audio comes in 0.5 s chunks. Silero VAD scores each chunk on the CPU. faster-whisper `medium` (CUDA
+  fp16, greedy, temperature 0 only, no prompt, word timestamps) runs on a rolling window ending at the newest chunk. The
+  window restarts after a pause, and past 12 s it is cut in a pause. A word is final once two passes in a row agree on
+  it, and final words go into `ScriptFollower` live mode one at a time. The VAD tells the follower about pauses. A pass
+  is skipped when no word is waiting and no speech came in. The module docstring explains why there is no temperature
+  fallback and no prompt.
+- The bench replays `out/audio_16k.wav` on the simulated clock from the task: decision = max(chunk arrival, end of the
+  previous step) + that step's measured compute (VAD + ASR + follower). Model load and a 2 s warm-up are not counted.
+  The numbers move a little between runs because they include measured compute.
+- Other numbers (laptop-5090): 1115 passes, 83 skipped, 159 ms per pass, mean window 3.1 s. GPU memory rose 2347 MiB
+  (whole GPU, nvidia-smi, over the level before loading), so it fits the 6144 MiB budget of laptop-3060. A word becomes
+  final a median 0.71 s after it ends (p90 1.69 s, audio clock, compute not included).
+- **The 3.1 s p90 is mostly the follower waiting, not ASR** (laptop-5090). Per line, the last word is final a median
+  0.56 s after the reference line end (p90 1.13), and the decision follows a median 0.18 s later (p90 2.13). In 11 of
+  the 16 lines over 1.5 s, the follower waited more than 1 s for 4 more words, because the live words did not look like
+  a finished line and no pause was signalled. Examples: line 49 heard without "orders" (5.1 s), and line 28's "old
+  grounds" heard as "older grain. Grunt." (4.8 s). T15's bench, with words from the offline transcript arriving as they
+  end, had p90 0.50 s.
+- `wrong=2` and `missed=2` are mostly not mistakes. The two missed lines are the ad-libs that `out/follower_real.json`
+  (written in T5, before T15) still lists as lines 4 and 55. One "wrong" is line 20: the offline transcript missed it,
+  but the live path heard it correctly ("20 grams of beans in about 40 seconds", 0.93).
+- **The other "wrong" is real: line 14 was reported twice** (laptop-5090). During a pause Whisper added "Thanks for
+  watching!" after "you can choose" (0.648, accepted because line 14 is next). Then "from 12 grand settings" matched
+  line 14 again 7 s later. A dub player would play line 14 twice. The player or the follower should treat a line
+  reported right after itself as the rest of that line. The noise-word filter does not catch this phrase.
+- Line starts (laptop-5090): the live start is a median 0.03 s after the reference start; 13 of 90 lines start 0.3 s or
+  more early.
+- **Not measured on laptop-3060.** Every pass encodes a 30 s padded window, so compute there will be several times
+  higher and `rtf` ≤ 0.5 may not hold. Run `python bench/live_asr.py` on that machine.
+- All 104 tests pass (laptop-5090).
+- This commit also carries T20's `[!]` mark and its entry above. T20's changes to `tools/render_lipsync_preview.py` stay
+  uncommitted for T22, which works on that file.
+- Runner note: `logs/console-20261209-b.log` (runner started 11:08) was still waiting for the 14:22 usage reset when the
+  runner in `logs/console-20261209-c.log` (started 11:57) launched this run. If both are still running, two runs may
+  work on the repo at the same time after 14:22.
