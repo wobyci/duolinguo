@@ -225,7 +225,7 @@ These tasks were written for `laptop-5090`; T18 and T22 measure speed there. Cod
 `laptop-3060` (6 GB). Speed numbers measured while someone also uses the machine are noisier: if a speed check
 misses by a small margin, run it again before counting it as a failure.
 
-- [ ] **T18 MuseTalk speed on laptop-5090**
+- [x] **T18 MuseTalk speed on laptop-5090**
   T11 stays `[!]` (it failed on `laptop-3060`); do not change its mark. Make the batch sizes in
   `bench/musetalk_fps.py` and `tools/render_lipsync_preview.py` come from the machine's VRAM budget
   (`sidecar.machine.detect().vram_budget_mib`) instead of constants sized for 6 GB, keeping today's values when the

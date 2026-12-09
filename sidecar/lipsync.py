@@ -55,6 +55,37 @@ SAMPLE_RATE = 16000     # audio the features are made from
 AUDIO_FPS = 50          # Whisper encoder frames per second
 AUDIO_PAD = 2           # video frames of audio context on each side
 
+# Peak VRAM torch reserves with CUDA graphs at a batch size: about base + per_frame * batch MiB.
+# Measured on laptop-5090 (T18): full 2214/3312/4740/7538/10334/13116/18720 MiB at batch 1/4/8/16/24/32/48,
+# tiny 1880/2376/3034/4316/6910 MiB at batch 1/8/16/32/64. laptop-3060 gave 4782 MiB at full batch 8 (T11).
+VRAM_MIB = {"full": (1850, 350), "tiny": (1800, 82)}
+# Batch sizes worth trying. fps stops growing early (laptop-5090: full 26.3-26.7 fps from batch 4 to 48,
+# tiny 124-136 fps from 8 to 64), so the tiny VAE stops at 16, as it did on laptop-3060.
+BATCH_CHOICES = {"full": (1, 4, 8, 16, 24, 32, 48), "tiny": (1, 4, 8, 16)}
+# What the rest of the lip-sync render (face tracker, occlusion detector, blend) needs beside MuseTalk.
+RENDER_RESERVE_MIB = 1024
+# The render's batch is capped here: a live stream waits batch / fps seconds for a batch to fill
+# (16 frames = 640 ms at 25 fps), and a larger batch is not faster.
+RENDER_MAX_BATCH = 16
+
+
+def vram_estimate_mib(batch_size: int, vae: str = "full") -> int:
+    base, per_frame = VRAM_MIB[vae]
+    return base + per_frame * batch_size
+
+
+def batch_sizes(vram_budget_mib: int, vae: str = "full") -> tuple:
+    """The batch sizes to try whose estimated peak VRAM fits the budget (at least batch 1)."""
+    fits = tuple(b for b in BATCH_CHOICES[vae] if vram_estimate_mib(b, vae) <= vram_budget_mib)
+    return fits or (1,)
+
+
+def render_batch_size(vram_budget_mib: int, vae: str = "full") -> int:
+    """The batch for the lip-sync render: the largest that fits beside the other stages, up to RENDER_MAX_BATCH.
+    8 on laptop-3060 (6144 MiB), 16 on laptop-5090 (20480 MiB)."""
+    fits = [b for b in batch_sizes(vram_budget_mib - RENDER_RESERVE_MIB, vae) if b <= RENDER_MAX_BATCH]
+    return max(fits)
+
 
 def positional_encoding(length: int, width: int) -> torch.Tensor:
     position = torch.arange(length, dtype=torch.float32).unsqueeze(1)

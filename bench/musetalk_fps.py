@@ -33,7 +33,7 @@ import librosa  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-from sidecar import face_track, lipsync  # noqa: E402
+from sidecar import face_track, lipsync, machine  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 VIDEO = ROOT / "samples" / "host_10min.mp4"
@@ -43,8 +43,8 @@ SAMPLE = ROOT / "out" / "musetalk_sample.mp4"
 
 LINE_ID = 1
 FPS = 25
-# 16 is left out for the full VAE: with CUDA graphs it needed 7.5 GB, more than a 6 GB card has.
-BATCH_SIZES = {"full": (1, 4, 8), "tiny": (1, 4, 8, 16)}
+# The batch sizes tried come from the machine's VRAM budget (lipsync.batch_sizes):
+# full VAE (1, 4, 8) and tiny (1, 4, 8, 16) on a 6 GB laptop-3060, larger ones where there is room.
 SWEEP_FRAMES = 96
 SUSTAIN_FRAMES = 750    # 30 s of video, long enough for a laptop GPU to warm up
 MIN_FPS = 25.0
@@ -145,11 +145,14 @@ def write_sample(frames: np.ndarray, audio: Path, target: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sustain", type=int, default=SUSTAIN_FRAMES)
-    parser.add_argument("--vae", choices=sorted(BATCH_SIZES), default="full")
+    parser.add_argument("--vae", choices=sorted(lipsync.BATCH_CHOICES), default="full")
     args = parser.parse_args()
     sample = SAMPLE if args.vae == "full" else SAMPLE.with_name(f"{SAMPLE.stem}_{args.vae}.mp4")
 
     print(f"GPU={smi('name')}")
+    host = machine.detect()
+    batch_sizes = lipsync.batch_sizes(host.vram_budget_mib, args.vae)
+    print(f"machine={host.id} vram_budget_mib={host.vram_budget_mib} batch_sizes={','.join(map(str, batch_sizes))}")
     wav = TTS_DIR / f"{LINE_ID}.wav"
     samples = librosa.load(wav, sr=lipsync.SAMPLE_RATE)[0]
     count = len(samples) * FPS // lipsync.SAMPLE_RATE
@@ -164,7 +167,7 @@ def main() -> int:
 
     results = []
     for graphs in (False, True):
-        for batch in BATCH_SIZES[args.vae]:
+        for batch in batch_sizes:
             model.release()
             if graphs:
                 model.optimise(batch)
@@ -195,7 +198,9 @@ def main() -> int:
     print(f"fps_precomputed_latents={1000 / (stages['unet'] + stages['decode']):.1f} "
           "(UNet + decode only; not checked)")
     print(f"batch_wait={1000 * batch / FPS:.0f}ms of video must arrive before a batch can start")
-    print(f"vram_peak_torch={peak_reserved:.0f}MiB whole_gpu_before={before}MiB whole_gpu_after={whole_gpu}MiB")
+    print(f"ms_per_frame_sustained={1000 * per_frame:.1f} headroom_under_40ms={40 - 1000 * per_frame:.1f}ms")
+    print(f"vram_peak_torch={peak_reserved:.0f}MiB whole_gpu_before={before}MiB whole_gpu_after={whole_gpu}MiB "
+          f"budget={host.vram_budget_mib}MiB")
     print(f"wrote {sample} ({len(output)} frames)")
     print(f"crop={lipsync.SIZE}x{lipsync.SIZE} batch_size={batch}")
     print(f"fps={1 / per_frame:.1f}")

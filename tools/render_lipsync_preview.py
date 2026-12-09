@@ -39,7 +39,7 @@ import soundfile  # noqa: E402
 import soxr  # noqa: E402
 import torch  # noqa: E402
 
-from sidecar import face_track, lipsync, occlusion  # noqa: E402
+from sidecar import face_track, lipsync, machine, occlusion  # noqa: E402
 from sidecar.blend import Blender  # noqa: E402
 from sidecar.script_follower import follow, load_script  # noqa: E402
 
@@ -53,7 +53,6 @@ PREVIEW = OUT_DIR / "lipsync_preview.mp4"
 
 SECONDS = 120
 FPS = 25
-BATCH = 8           # the fastest batch size that fits 6 GB (bench/musetalk_fps.py)
 FADE_FRAMES = 3     # into and out of the kept camera picture
 LABEL = "AI-generated"
 STAGES = ("decode", "face_track", "occlusion", "audio_features", "musetalk", "blend", "encode")
@@ -166,6 +165,7 @@ def add_label(frame: np.ndarray) -> None:
 
 def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
            target: Path, timer: Timer) -> dict:
+    batch = model.batch_size
     tracker = face_track.FaceTracker()
     blender = Blender()
     detector = occlusion.OcclusionDetector()
@@ -206,7 +206,7 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
         while counts["frames"] < wanted:
             first = counts["frames"]
             frames, boxes, crops = [], [], []
-            for index in range(first, min(first + BATCH, wanted)):
+            for index in range(first, min(first + batch, wanted)):
                 with timer("decode"):
                     data = decoder.stdout.read(frame_bytes)
                 if len(data) != frame_bytes:
@@ -258,12 +258,17 @@ def main() -> int:
     source = source_frame_count()
     print(f"source={width}x{height} @ {FPS}fps first {SECONDS}s = {source} frames")
 
+    # The batch comes from the machine's VRAM budget: 8 on laptop-3060 (6 GB), 16 on laptop-5090.
+    host = machine.detect()
+    batch = lipsync.render_batch_size(host.vram_budget_mib)
+    print(f"machine={host.id} vram_budget_mib={host.vram_budget_mib}")
+
     started = time.perf_counter()
     model = lipsync.MuseTalk()
-    model.optimise(BATCH)
+    model.optimise(batch)
     torch.cuda.synchronize()
     load_s = time.perf_counter() - started
-    print(f"model=MuseTalk-1.5 vae=full precision=fp16 batch={BATCH} load+graphs={load_s:.1f}s")
+    print(f"model=MuseTalk-1.5 vae=full precision=fp16 batch={batch} load+graphs={load_s:.1f}s")
 
     # Write beside the target and move it into place, so a failed run leaves no half file behind.
     partial = PREVIEW.with_name(f"{PREVIEW.stem}.partial.mp4")

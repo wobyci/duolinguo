@@ -388,3 +388,31 @@
 - `tests/occlusion_labels.json` is unchanged since commit e83f413 (labelled before the detector).
 - Not re-checked: `out/lipsync_preview.mp4` was not re-rendered with the occlusion switch. Run `python tools/render_lipsync_preview.py` again to see it.
 - No new model: the detector uses the OpenCV/onnxruntime already pinned.
+
+## T18 MuseTalk speed on laptop-5090: done (2026-12-09)
+
+- **MuseTalk 1.5 as published (full VAE, fp16, 256×256) reaches 25 fps on `laptop-5090`, just.** Check
+  `python bench/musetalk_fps.py` 3 runs: **`fps=26.4`, `26.3`, `26.5`** (laptop-5090), all PASS. Same model on
+  `laptop-3060`: 11.1 fps (T11, still `[!]`, mark unchanged). `pytest -q tests/test_lipsync.py`: 5 passed (laptop-5090).
+- **Headroom is only about 2 ms per frame** (laptop-5090): sustained 37.9 / 38.0 / 37.7 ms against 40 ms. Any extra
+  GPU work in the same stream (face track, blend, occlusion, a second stream) or a quieter power mode can drop it
+  under 25. T22 has to overlap the other stages with MuseTalk, not add to it.
+- Per stage (laptop-5090, ms/frame, run 3): VAE encode 16.9, UNet 4.3, VAE decode 16.5. The two VAE steps are 89 %
+  of the time; on laptop-3060 they were 40.4 / 12.8 / 37.6 ms. MuseTalk's precomputed-latents figure: 48.2 fps
+  (laptop-5090, not checked).
+- **Batch size barely matters** (laptop-5090): from batch 4 to 48 every setting gave 25.3-26.8 fps with or without
+  CUDA graphs; batch 1 gave 18.6-19.2 (plain) and 22.2-22.8 (graphs). The winner changed every run, within noise:
+  24 without graphs, 32 without graphs, 16 with graphs. For a live stream batch 4-8 is the sensible choice
+  (160-320 ms of video waits for a batch to fill; 32 waits 1.28 s for no gain).
+- VRAM (laptop-5090, torch reserved, with CUDA graphs): 2248 / 3332 / 4762 / 7538 / 10356 / 13136 / 18722 MiB at batch
+  1 / 4 / 8 / 16 / 24 / 32 / 48; whole GPU 2.1-2.2 GB before (desktop) and 9.8-11.7 GB after. Tiny VAE (separate
+  probe, laptop-5090): 1880-6910 MiB for batch 1-64, about 124-136 fps from batch 8 up (not checked; still Jun's call).
+- Code: `sidecar/lipsync.py` now has `vram_estimate_mib()` (about 1850 + 350 MiB per frame of batch for the full VAE,
+  1800 + 82 for tiny), `batch_sizes(budget, vae)` and `render_batch_size(budget)`. `bench/musetalk_fps.py` sweeps the
+  batch sizes that fit `machine.detect().vram_budget_mib`; `tools/render_lipsync_preview.py` uses
+  `render_batch_size` (largest that fits with 1024 MiB left for the other stages, capped at 16). On a 6144 MiB budget
+  the values are unchanged: sweep full (1, 4, 8), tiny (1, 4, 8, 16), render batch 8 (`tests/test_batch_sizes.py`,
+  no GPU needed). On laptop-5090: sweep full (1, 4, 8, 16, 24, 32, 48), render batch 16.
+- Not run in this task: `tools/render_lipsync_preview.py` end to end with batch 16. T20 re-renders it; not running it
+  here keeps `out/lipsync_preview.mp4` as it was.
+- All 97 tests pass (laptop-5090). No new packages or models. `out/musetalk_sample.mp4` was rewritten (laptop-5090).
