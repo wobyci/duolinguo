@@ -14,11 +14,14 @@
 # Usage (repo root, on branch night/lipsync):
 #   .\night-run.ps1                      # stops at 07:00 tomorrow
 #   .\night-run.ps1 -StopAt "06:30" -Model sonnet
+#   .\night-run.ps1 -Model opus -Effort max   # best model, deepest thinking (uses the usage limit fastest)
 
 param(
     [string] $Repo   = (Get-Location).Path,
     [string] $StopAt = "07:00",          # local time, next occurrence
     [string] $Model  = "",               # e.g. "sonnet" to stretch the usage limit further; empty = your default
+    [ValidateSet("", "low", "medium", "high", "xhigh", "max")]
+    [string] $Effort = "",               # thinking effort per run; empty = your default
     [int]    $MaxStuckRuns = 4
 )
 
@@ -50,7 +53,7 @@ $env:PATH = "$venv\Scripts;$env:PATH"
 # ---- Stop time ----
 $stopTime = [datetime]::Today.Add([timespan]::Parse($StopAt))
 if ($stopTime -le (Get-Date)) { $stopTime = $stopTime.AddDays(1) }
-Log "Night run started. Stop at $stopTime. Repo: $Repo"
+Log "Night run started. Stop at $stopTime. Repo: $Repo. Model: $(if ($Model) { $Model } else { 'default' }). Effort: $(if ($Effort) { $Effort } else { 'default' })"
 
 # ---- Which machine is this, and is .venv right for its GPU? (platforms/machines.json) ----
 # A wrong PyTorch build (e.g. cu124 on an RTX 50 GPU) would make every GPU task fail all night.
@@ -139,6 +142,7 @@ while ((Get-Date) -lt $stopTime) {
 
     $claudeArgs = @("-p", $prompt, "--allowedTools", $allowed, "--permission-mode", "acceptEdits")
     if ($Model) { $claudeArgs += @("--model", $Model) }
+    if ($Effort) { $claudeArgs += @("--effort", $Effort) }
 
     $out = & claude @claudeArgs 2>&1 | Out-String
     $exit = $LASTEXITCODE
