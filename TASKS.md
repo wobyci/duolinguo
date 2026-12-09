@@ -332,7 +332,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   `pytest -q tests/test_script_zh_fit.py` passes, and `python tools/check_tts.py --lang zh --fit` prints a mean
   character error rate ≤ 0.10 with no line over 0.30
 
-- [ ] **T27 Mandarin dub and lip-sync previews** `model=sonnet effort=high`
+- [x] **T27 Mandarin dub and lip-sync previews** `model=sonnet effort=high`
   `python tools/render_dub_preview.py --lang zh` → `out/dub_preview_zh.mp4` (full clip, `out/tts_zh_fit/`, the same
   "AI-generated" label), then `python tools/render_lipsync_preview.py --lang zh` → `out/lipsync_preview_zh.mp4`
   (first 2 min, same covered-mouth switch). Do not re-render or overwrite the Korean previews. Save

@@ -741,3 +741,38 @@
   was written. `pytest -q`: 156 passed (laptop-5090), with T23's `test_zh_script_has_no_digits_left` now running on
   `out/script_zh_fit.json` instead of skipping.
 - The Mandarin previews do not exist yet (T27). Not run on laptop-3060 (TTS needs the same memory as T25).
+
+## T27 Mandarin dub and lip-sync previews: done (2026-12-09)
+
+- **Check passed on the first run** (all numbers laptop-5090, VRAM budget 20480 MiB):
+  - `python tools/render_dub_preview.py --lang zh` exit 0: `audio_dir=out/tts_zh_fit`, `placements=90`, `out_of_range=3`,
+    `late_over_0.5s=0`, `adlib_dubbed=0`; `out/dub_preview_zh.mp4` has 14969 frames at 25 fps (all of them), the same label
+    as Korean, h264_nvenc, 105.6 s to render; video 598.760 s, audio 598.760 s.
+  - `python tools/render_lipsync_preview.py --lang zh` exit 0: `source_frames=3000 output_frames=3000`,
+    `out/lipsync_preview_zh.mp4`, `out/lipsync_hands_zh.jpg`.
+  - SHA-256 of `out/dub_preview.mp4` (`bc27b756…`) and `out/lipsync_preview.mp4` (`dd99a0c2…`) are the same before and
+    after. No Korean file was written.
+- **Speed** (laptop-5090): Mandarin `pipeline_fps=25.9` (3000 frames in 115.7 s) against Korean T22 27.1 and T21's run of 27.8.
+  Per stage ms/frame: decode 3.95, face_track 10.70, occlusion 12.39, MuseTalk 37.65 (39.88 per generated frame, 2832 frames
+  in 177 batches of 16), blend 19.79, encode 0.74; wall clock 38.57. MuseTalk is busy 97.6 % of the time, so it is the limit;
+  headroom to 40 ms per frame is 1.4 ms. The 1.2 fps gap to Korean is probably machine noise (the Mandarin run was the first
+  after a 105 s NVENC render and a 45.7 s model load; the work per frame is the same). Margin over 25 fps is thin: if a
+  later run drops below 25, run it again before counting it as a failure, as for T18. `vram_peak_torch=7824MiB`. Not run
+  on laptop-3060.
+- **Switch** (same as Korean): `face_detected=3000/3000`, `dubbed_frames=2814` (the ad-lib frames keep the camera picture,
+  as in Korean), `covered_frames=163`, `covered_fade_frames=72`, `covered_0:21-0:23=22`,
+  `labelled_covered_kept=1.000`, `labelled_clear_kept=0.010`.
+- **Sheet:** `out/lipsync_zh_sheet.jpg` (2160×1280; camera above, preview below, 6 frames from lines 1, 4, 7, 9, 12, 15 at
+  6.4, 25.6, 47.5, 59.2, 80.4 and 101.1 s, each the loudest frame of its line where the preview differs from the camera).
+  Made by the new `tools/make_lipsync_sheet.py --lang zh` (reads only). I looked at the sheet.
+- **Mouth shapes compared with Korean** (first 2 min, the lower half of the tracked face box, grey, 128×64):
+  mean difference preview-to-camera 3.80 (Mandarin) and 3.81 (Korean); mean frame-to-frame mouth motion 3.17 for both;
+  Mandarin against Korean preview 1.61 on average, above 3 in only 3.5 % of the frames. So the amount of mouth movement
+  and the look of the blend are the same, and the shapes differ only where the two languages' sounds differ. I found
+  nothing specific to Mandarin. On the sheet: the mouth opens and closes with the sound (line 1 at 6.4 s: closed in the
+  camera, open in the preview), the pasted mouth is a little smoother and lighter than the skin around it (clearest at
+  80.4 s, line 12), the same look as in the Korean sheet. I did not check whether the shapes fit Mandarin tones or sounds
+  (no one has listened or watched at speed): Jun should watch `out/lipsync_preview_zh.mp4`.
+- Added only `tools/make_lipsync_sheet.py`. No new models or packages. The scratch script `out/probe_t27.py` (the
+  comparison above) is not committed. Mainland China's own labelling rules for AI-generated content apply to the Mandarin
+  stream; not researched or decided here (see Phase G).
