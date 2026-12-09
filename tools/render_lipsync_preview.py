@@ -5,11 +5,13 @@ Needs the outputs of tools/render_dub_preview.py (out/dub_voice_ko.wav,
 out/dub_mix.wav, out/dub_placements.json), out/transcript.json and the MuseTalk
 weights (python tools/setup_musetalk.py).
 
-Per frame: decode, face track and crop, MuseTalk driven by the Korean voice
-track, blend into the frame, encode. Where the Korean voice is silent MuseTalk
-gets silence, so the mouth does not keep following the ducked English. Where
-unmatched (ad-lib) speech plays in English with no dub over it, the camera
-picture is kept, fading over a few frames. Every frame carries an
+Per frame: decode, face track and crop, look for a hand over the mouth, MuseTalk
+driven by the Korean voice track, blend into the frame, encode. Where the Korean
+voice is silent MuseTalk gets silence, so the mouth does not keep following the
+ducked English. Where unmatched (ad-lib) speech plays in English with no dub
+over it, the camera picture is kept, fading over a few frames. The same happens
+where a hand covers the mouth (sidecar/occlusion.py); that looks a few frames
+ahead, so generated frames wait in a short queue. Every frame carries an
 "AI-generated" label.
 
 Writes out/lipsync_preview.mp4 with the dubbed audio (out/dub_mix.wav).
@@ -24,7 +26,7 @@ import json
 import subprocess
 import sys
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -37,7 +39,7 @@ import soundfile  # noqa: E402
 import soxr  # noqa: E402
 import torch  # noqa: E402
 
-from sidecar import face_track, lipsync  # noqa: E402
+from sidecar import face_track, lipsync, occlusion  # noqa: E402
 from sidecar.blend import Blender  # noqa: E402
 from sidecar.script_follower import follow, load_script  # noqa: E402
 
@@ -54,7 +56,7 @@ FPS = 25
 BATCH = 8           # the fastest batch size that fits 6 GB (bench/musetalk_fps.py)
 FADE_FRAMES = 3     # into and out of the kept camera picture
 LABEL = "AI-generated"
-STAGES = ("decode", "face_track", "audio_features", "musetalk", "blend", "encode")
+STAGES = ("decode", "face_track", "occlusion", "audio_features", "musetalk", "blend", "encode")
 
 
 class Timer:
@@ -166,8 +168,12 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
            target: Path, timer: Timer) -> dict:
     tracker = face_track.FaceTracker()
     blender = Blender()
+    detector = occlusion.OcclusionDetector()
+    switch = occlusion.CameraSwitch()
+    pending = deque()   # generated, waiting for the switch: (frame, box, mouth, dub weight)
+    camera = deque()    # the switch's weights, for the oldest of those frames
     frame_bytes = width * height * 3
-    counts = {"frames": 0, "detected": 0, "dubbed": 0, "kept": 0}
+    counts = {"frames": 0, "detected": 0, "dubbed": 0, "kept": 0, "covered": 0}
 
     with timer("audio_features", gpu=True):
         audio = model.audio_features(voice_samples(), fps=FPS)[:wanted]
@@ -177,6 +183,25 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
 
     decoder = open_decoder(wanted)
     encoder = open_encoder(width, height, target)
+
+    def emit() -> None:
+        """Blend and encode every frame whose camera weight is known."""
+        while pending and camera:
+            frame, box, mouth, dub = pending.popleft()
+            weight = min(dub, camera.popleft())
+            with timer("blend", gpu=True):
+                if box is None or weight == 0:
+                    out = frame
+                    counts["kept"] += 1
+                else:
+                    out = blender.blend(frame, mouth, box)
+                    if weight < 1:
+                        out = cv2.addWeighted(out, weight, frame, 1 - weight, 0)
+                    counts["dubbed"] += 1
+                add_label(out)
+            with timer("encode"):
+                encoder.stdin.write(out.tobytes())
+
     try:
         while counts["frames"] < wanted:
             first = counts["frames"]
@@ -191,7 +216,11 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                     result = tracker.update(frame, index / FPS)
                     crop = (np.zeros((lipsync.SIZE, lipsync.SIZE, 3), np.uint8) if result.box is None
                             else face_track.crop_face(frame, result.box))
+                with timer("occlusion"):
+                    covered = result.box is not None and detector.covered(frame, result.box)
+                    camera.extend(switch.push(covered))
                 counts["detected"] += result.detected
+                counts["covered"] += covered
                 frames.append(frame)
                 boxes.append(result.box)
                 crops.append(crop)
@@ -200,21 +229,12 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                 generated = model.generate(np.stack(crops), audio[first:first + len(frames)])
 
             for offset, (frame, box) in enumerate(zip(frames, boxes)):
-                weight = float(weights[first + offset])
-                with timer("blend", gpu=True):
-                    if box is None or weight == 0:
-                        out = frame
-                        counts["kept"] += 1
-                    else:
-                        out = blender.blend(frame, generated[offset], box)
-                        if weight < 1:
-                            out = cv2.addWeighted(out, weight, frame, 1 - weight, 0)
-                        counts["dubbed"] += 1
-                    add_label(out)
-                with timer("encode"):
-                    encoder.stdin.write(out.tobytes())
+                pending.append((frame, box, generated[offset], float(weights[first + offset])))
             counts["frames"] += len(frames)
+            emit()
 
+        camera.extend(switch.flush())
+        emit()
         with timer("encode"):   # the encoder finishes its queue
             encoder.stdin.close()
             if encoder.wait() != 0:
@@ -256,7 +276,7 @@ def main() -> int:
     frames = counts["frames"]
     output = decoded_frame_count(PREVIEW)
     print(f"face_detected={counts['detected']}/{frames} dubbed_frames={counts['dubbed']} "
-          f"camera_kept={counts['kept']}")
+          f"camera_kept={counts['kept']} mouth_covered={counts['covered']}")
     print(f"vram_peak_torch={torch.cuda.max_memory_reserved() / 2**20:.0f}MiB")
     print("per-stage ms/frame:")
     for stage in STAGES:

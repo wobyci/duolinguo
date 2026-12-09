@@ -45,6 +45,7 @@ rich==15.0.0
 onnxruntime==1.32.0
 
 # Face tracking (YuNet detector run by OpenCV, on CPU)
+# The covered-mouth detector uses the same OpenCV and the onnxruntime pinned above (CPU).
 opencv-python-headless==4.11.0.86
 
 # Tests

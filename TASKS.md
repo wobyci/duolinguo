@@ -183,7 +183,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   Check: `python bench/fit_bench.py` prints `out_of_range` ≤ 18 and `late_over_0.5s` ≤ 2, and
   `pytest -q tests/test_script_ko_fit.py` passes
 
-- [ ] **T17 Keep the camera picture when the mouth is covered**
+- [x] **T17 Keep the camera picture when the mouth is covered**
   Detect frames where a hand or object covers the mouth and use the camera frame there (no flicker at the
   switch), in `sidecar/occlusion.py`, used by `tools/render_lipsync_preview.py`.
   First, before writing the detector, label frame ranges of the first 2 min by looking at the frames

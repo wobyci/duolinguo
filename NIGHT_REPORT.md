@@ -381,3 +381,10 @@
   commercial use allowed.
 - Silero VAD, from the `silero-vad` 6.3 package (`silero_vad.jit`, copied to `models/`): MIT, commercial use
   allowed (keep the copyright notice).
+
+### T17 Keep the camera picture when the mouth is covered (finished 2026-12-09, after the night run)
+- The night run was stopped while it was re-rendering `out/lipsync_preview.mp4` with the occlusion switch; the code was already written but not committed.
+- Check run by hand afterwards: `pytest -q tests/test_occlusion.py` -> 7 passed in 63 s (thresholds as in TASKS.md: covered >= 95 % flagged, clear <= 5 % flagged, <= 10 ms/frame).
+- `tests/occlusion_labels.json` is unchanged since commit e83f413 (labelled before the detector).
+- Not re-checked: `out/lipsync_preview.mp4` was not re-rendered with the occlusion switch. Run `python tools/render_lipsync_preview.py` again to see it.
+- No new model: the detector uses the OpenCV/onnxruntime already pinned.
