@@ -15,6 +15,9 @@
 #   .\night-run.ps1                      # stops at 07:00 tomorrow
 #   .\night-run.ps1 -StopAt "06:30" -Model sonnet
 #   .\night-run.ps1 -Model opus -Effort max   # best model, deepest thinking (uses the usage limit fastest)
+#
+# Per task: a tag on the task's line in TASKS.md overrides -Model / -Effort for that task only, e.g.
+#   - [ ] **T27 Mandarin dub and lip-sync previews** `model=sonnet effort=high`
 
 param(
     [string] $Repo   = (Get-Location).Path,
@@ -71,6 +74,17 @@ if ($envCheckExit -ne 0) {
 function Get-FirstOpenTask {
     $m = Select-String -Path "TASKS.md" -Pattern '^\s*- \[ \]\s*(.+)$' | Select-Object -First 1
     if ($m) { return $m.Matches[0].Groups[1].Value.Trim() } else { return $null }
+}
+
+# Model and effort for one task: its `model=... effort=...` tag, falling back to -Model / -Effort
+function Get-TaskModel([string]$taskText) {
+    $m = $Model; $e = $Effort
+    foreach ($tag in [regex]::Matches($taskText, '`([^`]*)`')) {
+        $body = $tag.Groups[1].Value
+        if ($body -match '(?:^|\s)model=([\w.\-]+)') { $m = $Matches[1] }
+        if ($body -match '(?:^|\s)effort=(low|medium|high|xhigh|max)(?:\s|$)') { $e = $Matches[1] }
+    }
+    return @($m, $e)
 }
 
 function Mark-TaskStuck([string]$taskText) {
@@ -137,12 +151,18 @@ while ((Get-Date) -lt $stopTime) {
         continue
     }
 
+    # Per-task model and effort: a tag such as `model=sonnet effort=high` on the task's line in TASKS.md.
+    # Either part may be left out; what is missing comes from -Model / -Effort.
+    $runModel, $runEffort = Get-TaskModel $task
+
     $runLog = "logs\run-$(Get-Date -Format yyyyMMdd-HHmmss).log"
-    Log "Run $sameTaskRuns for task: $task  (log: $runLog)"
+    $shownModel = if ($runModel) { $runModel } else { "default" }
+    $shownEffort = if ($runEffort) { $runEffort } else { "default" }
+    Log "Run $sameTaskRuns for task: $task  (model: $shownModel, effort: $shownEffort, log: $runLog)"
 
     $claudeArgs = @("-p", $prompt, "--allowedTools", $allowed, "--permission-mode", "acceptEdits")
-    if ($Model) { $claudeArgs += @("--model", $Model) }
-    if ($Effort) { $claudeArgs += @("--effort", $Effort) }
+    if ($runModel) { $claudeArgs += @("--model", $runModel) }
+    if ($runEffort) { $claudeArgs += @("--effort", $runEffort) }
 
     $out = & claude @claudeArgs 2>&1 | Out-String
     $exit = $LASTEXITCODE

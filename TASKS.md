@@ -46,6 +46,8 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 
 1. Work only inside this repo, on branch `night/lipsync`. Never push. Never force anything in git.
 2. Take the **first** task marked `- [ ]`. Do only that task in a run.
+   A tag such as `model=sonnet effort=high` on a task's line tells the runner which model runs it.
+   It is Jun's choice: never add, change or remove one.
 3. A task is done only when its **Check** command passes. Then:
    mark it `- [x]`, append a short entry to `NIGHT_REPORT.md` (what you did, numbers from the check,
    anything surprising), and `git commit` with message `night: T<n> <title>`,
@@ -244,7 +246,7 @@ misses by a small margin, run it again before counting it as a failure.
   Check: `python tools/render_dub_preview.py` exits 0 and prints `audio_dir=out/tts_ko_fit`, `out_of_range` ≤ 18,
   `late_over_0.5s` ≤ 2 and `adlib_dubbed=0`
 
-- [ ] **T20 Lip-sync preview with the covered-mouth switch** (check changed 2026-12-09 by Jun: the first check
+- [ ] **T20 Lip-sync preview with the covered-mouth switch** `model=sonnet effort=high` (check changed 2026-12-09 by Jun: the first check
   asked for 40 covered frames in 0:21–0:23, but T17's own labels mark only 19 of those 50 frames `covered`)
   Re-render `out/lipsync_preview.mp4` with `python tools/render_lipsync_preview.py` (T17 occlusion switch, T19's
   dub track, T22's threaded pipeline). It already prints `covered_frames=` and `covered_0:21-0:23=` and saves
@@ -285,7 +287,7 @@ language, and every Korean file name stays as it is. No new models: CosyVoice 2 
 Mandarin, and MuseTalk is driven by audio, not language. Viewers in mainland China fall under China's own rules for
 labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research or decide it.
 
-- [ ] **T23 Language setting for the dub pipeline**
+- [ ] **T23 Language setting for the dub pipeline** `model=opus effort=high`
   Make the language a setting (`--lang ko|zh`, default `ko`) in `bench/tts_bench.py`, `tools/check_tts.py`,
   `bench/fit_bench.py`, `tools/render_dub_preview.py` and `tools/render_lipsync_preview.py`. Paths: `ko` keeps
   every current name; `zh` uses `out/script_zh.json`, `out/script_zh_fit.json`, `out/tts_zh/`, `out/tts_zh_fit/`,
@@ -298,7 +300,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   Check: `pytest -q` passes, `python bench/fit_bench.py` still prints `placements=90`, `out_of_range=4`,
   `late_over_0.5s=2`, and `python bench/fit_bench.py --lang ko` prints the same
 
-- [ ] **T24 Mandarin script (draft for human review)**
+- [ ] **T24 Mandarin script (draft for human review)** `model=opus effort=high`
   Translate `samples/script_en.txt` into `out/script_zh.json`: `[{line_id, en, zh, needs_review: true}]`. Natural
   spoken Mandarin for a live-selling stream (直播带货 tone: warm and lively, not formal), Simplified characters only.
   Keep "BrewMate" in Latin letters, keep every number as digits, prices in pounds (`39.99英镑`). Keep the wording in
@@ -309,7 +311,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   no Traditional-only characters (every Chinese character encodes in GB2312).
   Check: `pytest -q tests/test_script_zh.py`
 
-- [ ] **T25 Mandarin TTS with the cloned voice**
+- [ ] **T25 Mandarin TTS with the cloned voice** `model=opus effort=high`
   Generate `out/tts_zh/<line_id>.wav` from `out/script_zh.json` with CosyVoice 2 and the same voice prompt as
   Korean. Choose the CosyVoice mode (instruct with a Mandarin instruction, or cross-lingual) by trying both on the
   10 hardest lines. Nobody can listen during the run, so compare Whisper's reading and the speaking rate, and report
@@ -319,7 +321,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   Check: `python bench/tts_bench.py --lang zh` prints `failures=0` and RTF ≤ 0.5, and
   `python tools/check_tts.py --lang zh` prints a mean character error rate ≤ 0.10 with no line over 0.30
 
-- [ ] **T26 Mandarin lines that fit the English timing**
+- [ ] **T26 Mandarin lines that fit the English timing** `model=opus effort=xhigh`
   Like T16, for Mandarin. First measure with `python bench/fit_bench.py --lang zh` on `out/tts_zh/`. Mandarin is
   often shorter than English, so expect lines that are too short as well as too long: reword (same meaning, same
   numbers, prices and product name; fuller phrasing for short lines) into `out/script_zh_fit.json` (changed lines keep
@@ -330,7 +332,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   `pytest -q tests/test_script_zh_fit.py` passes, and `python tools/check_tts.py --lang zh --fit` prints a mean
   character error rate ≤ 0.10 with no line over 0.30
 
-- [ ] **T27 Mandarin dub and lip-sync previews**
+- [ ] **T27 Mandarin dub and lip-sync previews** `model=sonnet effort=high`
   `python tools/render_dub_preview.py --lang zh` → `out/dub_preview_zh.mp4` (full clip, `out/tts_zh_fit/`, the same
   "AI-generated" label), then `python tools/render_lipsync_preview.py --lang zh` → `out/lipsync_preview_zh.mp4`
   (first 2 min, same covered-mouth switch). Do not re-render or overwrite the Korean previews. Save
