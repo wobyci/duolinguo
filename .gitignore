@@ -9,6 +9,7 @@ samples/
 # Generated
 out/
 models/
+third_party/
 logs/
 bench/results/
 

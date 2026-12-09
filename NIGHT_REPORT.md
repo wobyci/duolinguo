@@ -91,8 +91,51 @@
 - For T7–T9: Korean line lengths were not compared with the English timing, so some lines may need a stretch
   outside 0.80–1.25.
 
+## T7 Korean TTS with voice clone: done on the 3rd check run (2026-12-09)
+
+- **Jun: please listen to `out/tts_ko/` before relying on it.** Nobody has heard the audio yet; everything below
+  about quality is measured by machine.
+- Added `sidecar/tts.py` (CosyVoice 2), `sidecar/fast_llm.py`, `sidecar/fast_flow.py`, `bench/tts_bench.py`,
+  `tools/setup_cosyvoice.py` (pinned source into `third_party/`, git-ignored, and weights into `models/`),
+  `tools/check_tts.py` and two test files. CosyVoice's files are not edited; the changes are applied at load time.
+- Check `python bench/tts_bench.py`: **`failures=0`, `RTF=0.472`** (limit 0.5, so little margin). RTX 3060 Laptop;
+  70 lines, 362.6 s of audio in 162.6 s (overall 0.448), worst line 2.79, 4 lines needed a retry
+  (24, 49, 62, 69), peak whole-GPU memory 3423 MiB. The bench prints `fp16=True`, which is CosyVoice's flag:
+  the flow model runs in fp16 but the LLM runs in bfloat16.
+- Check history: run 1 was far too slow (about 1.3 RTF) and I stopped it at line 58. Run 2 failed with
+  `failures=4`, `RTF=0.779`. Run 3 passed. Between runs 2 and 3 I tuned on samples of the script lines.
+- **Speed:** on this Windows laptop, launching GPU work cost more than computing it. The LLM step and the flow
+  estimator are now replayed as CUDA graphs (tests compare them with the original models). On 6 sample lines
+  this took LLM time from 56 s to 6 s and flow time from 8 s to 2 s. The laptop also slows down during long
+  runs, so a repeat of the check could land nearer 0.5. A 4090 was not measured.
+- **Broken takes:** CosyVoice sometimes outputs noise, long silence or half a sentence. Cross-lingual mode (the
+  usual choice for an English reference) broke 15 of 20 hard lines. Instruct mode ("请用韩语朗读这句话", read this
+  aloud in Korean) is used instead; single takes broke on 4 of 70 lines in the wording test.
+  A take with over 1.5 s of silence or an implausible speaking rate is retried, up to 5 times.
+  **This filter does not catch wrong words**, so run `python tools/check_tts.py` after generating.
+- `check_tts.py` (Whisper transcribes each wav): median character error 0.000, mean 0.035, no line over 0.3.
+  Listen especially to lines 63 and 11 ("버"/burrs and "코니컬" were heard wrongly, as flagged in T6),
+  65, 22 and 4 (product name).
+- Voice similarity (CAM++ cosine to the reference): median 0.68 for the Korean lines, against 0.81 for the same
+  person's other English speech. Some drop across languages is plausible, but there is no different-speaker
+  baseline, so only listening can say whether it sounds like the broadcaster.
+- Numbers and Latin names are written out in Hangul before synthesis (420그램 → 사백이십그램, 30번 → 서른 번,
+  BrewMate → 브루메이트). `script_ko.json` is unchanged. A new product name needs an entry in
+  `PRONUNCIATIONS` in `sidecar/tts.py`.
+- Installing CosyVoice downgraded `huggingface_hub` (2.6.0 → 0.36.2), `tokenizers` (0.23.3 → 0.21.4), `fsspec`
+  and `packaging`. All 34 tests and the health check still pass; `asr_bench.py` was not re-run.
+- **For T8/T9:** compared with the first English reading of each line, 25 of 69 Korean lines fall outside the
+  0.80–1.25 stretch range (12 too short, 13 too long, worst 1.84×). T9 will need to handle overlaps and gaps.
+
 ## Licences
 
+- CosyVoice 2 (`FunAudioLLM/CosyVoice2-0.5B` @ `eec1ae6c`; code `FunAudioLLM/CosyVoice` @ `074ca6dc`):
+  Apache-2.0, which allows commercial use. This covers the files shipped with the model, including
+  `CosyVoice-BlankEN` (Qwen2 base), `campplus.onnx` and `speech_tokenizer_v2.onnx`; their upstream licences
+  were not checked separately. **Flag:** both READMEs also carry a disclaimer that the content "is for academic
+  purposes only". It does not change the Apache-2.0 text, but get it cleared before commercial use.
+- Matcha-TTS (`shivammehta25/Matcha-TTS` @ `dd9105b3`, code used by CosyVoice): MIT.
+- Voice cloning needs the broadcaster's written consent, and the output needs the "AI-generated" label.
 - faster-whisper `medium` and `large-v3` (Hugging Face `Systran/faster-whisper-medium` @ `08e178d4`,
   `Systran/faster-whisper-large-v3` @ `edaa852e`, conversions of OpenAI Whisper): MIT per the model cards,
   commercial use allowed.

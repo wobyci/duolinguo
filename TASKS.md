@@ -98,7 +98,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   every number in `en` also appears in `ko`.
   Check: `pytest -q tests/test_script_ko.py`
 
-- [ ] **T7 Korean TTS with voice clone**
+- [x] **T7 Korean TTS with voice clone**
   Install CosyVoice 2 (zero-shot clone from `samples/voice_ref_30s.wav`). Generate one wav per line of
   `out/script_ko.json` into `out/tts_ko/<line_id>.wav` (24 kHz or 16 kHz, mono).
   `bench/tts_bench.py`: prints GPU, total lines, failures, average RTF.
