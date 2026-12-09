@@ -311,7 +311,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   no Traditional-only characters (every Chinese character encodes in GB2312).
   Check: `pytest -q tests/test_script_zh.py`
 
-- [ ] **T25 Mandarin TTS with the cloned voice** `model=opus effort=high`
+- [x] **T25 Mandarin TTS with the cloned voice** `model=opus effort=high`
   Generate `out/tts_zh/<line_id>.wav` from `out/script_zh.json` with CosyVoice 2 and the same voice prompt as
   Korean. Choose the CosyVoice mode (instruct with a Mandarin instruction, or cross-lingual) by trying both on the
   10 hardest lines. Nobody can listen during the run, so compare Whisper's reading and the speaking rate, and report

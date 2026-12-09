@@ -2,11 +2,13 @@
 
 Setup (once):  python tools/setup_cosyvoice.py
 
-The voice comes from a few seconds cut from the reference recording. Synthesis
-uses CosyVoice's instruct mode ("read this sentence aloud in Korean"), in which the
-language model does not hear that audio. On the 20 hardest Korean script lines,
-takes broken per mode were: cross-lingual 15, zero-shot with an English transcript
-4, instruct 2 (instruct measured with the LLM in bfloat16).
+The voice comes from a few seconds cut from the reference recording. In both modes
+used here the language model does not hear that audio (only the flow model does).
+Korean uses CosyVoice's instruct mode ("read this sentence aloud in Korean"): on
+the 20 hardest Korean script lines, takes broken per mode were: cross-lingual 15,
+zero-shot with an English transcript 4, instruct 2 (LLM in bfloat16). Mandarin
+uses cross-lingual mode (no text prompt), chosen in T25 with
+tools/try_tts_modes.py; `Language.tts_mode` holds each language's choice.
 
 What depends on the language (the instruction, `spoken_form`, syllable counting,
 the speaking-rate limits) is in sidecar/languages.py; `CloneTTS(lang)` takes a
@@ -40,6 +42,7 @@ PROMPT_WAV = audio.OUT_DIR / "tts_prompt.wav"
 # every line slower. A few seconds of speech is enough to carry the voice.
 MAX_PROMPT_S = 6.0
 SPEAKER_ID = "broadcaster"
+MODES = ("instruct", "cross_lingual")
 INSTRUCTION = KOREAN.instruction
 SEED = 1986
 
@@ -110,8 +113,13 @@ class CloneTTS:
     """CosyVoice 2 with one cloned voice loaded, speaking one language."""
 
     def __init__(self, lang: "str | Language" = languages.DEFAULT,
-                 prompt_wav: Path | None = None, fp16: bool = True):
+                 prompt_wav: Path | None = None, fp16: bool = True, mode: str | None = None):
         self.lang = languages.get(lang)
+        # "instruct" (the language's instruction, LLM does not hear the prompt audio)
+        # or "cross_lingual" (no text prompt). Default: the language's choice.
+        self.mode = mode or self.lang.tts_mode
+        if self.mode not in MODES:
+            raise ValueError(f"unknown TTS mode {self.mode!r}; choose from {MODES}")
         if not (CODE_DIR / "cosyvoice").is_dir() or not (MODEL_DIR / "llm.pt").exists():
             raise FileNotFoundError("CosyVoice is missing: run python tools/setup_cosyvoice.py")
         for path in (CODE_DIR, CODE_DIR / "third_party" / "Matcha-TTS"):
@@ -149,11 +157,14 @@ class CloneTTS:
         for attempt in range(MAX_ATTEMPTS):
             self.attempts = attempt + 1
             self._seed(seed + 1000 * attempt)
-            chunks = [
-                out["tts_speech"]
-                for out in self.model.inference_instruct2(
-                    self.lang.spoken_form(text), "", None, zero_shot_spk_id=self.speaker, text_frontend=False)
-            ]
+            said = self.lang.spoken_form(text)
+            if self.mode == "instruct":
+                outputs = self.model.inference_instruct2(
+                    said, "", None, zero_shot_spk_id=self.speaker, text_frontend=False)
+            else:  # cross_lingual: the registered speaker without its instruction
+                outputs = self.model.inference_cross_lingual(
+                    said, None, zero_shot_spk_id=self.speaker, text_frontend=False)
+            chunks = [out["tts_speech"] for out in outputs]
             speech = torch.cat(chunks, dim=1).squeeze(0).float()
             problem = speech_problem(speech, self.sample_rate, text, self.lang)
             if problem is None:

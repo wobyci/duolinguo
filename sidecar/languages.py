@@ -10,6 +10,7 @@ What differs per language, behind one interface (`Language`):
                     names) written out, because CosyVoice's own text frontend is off
   - `syllables`     spoken units: Hangul syllables for Korean, Chinese characters for Mandarin
   - `units_per_s`   the speaking rates a good take falls between
+  - `tts_mode`      CosyVoice 2 mode: "instruct" (Korean) or "cross_lingual" (Mandarin)
   - `whisper`       the language code faster-whisper is given when checking the audio
 
 No torch here, so the render tools can use the paths without loading a model.
@@ -85,6 +86,7 @@ class Language:
     instruction = ""        # CosyVoice 2 instruct text, ending in <|endofprompt|>
     unit = "syllables"      # what `syllables` counts, as printed
     units_per_s = (2.0, 9.0)
+    tts_mode = "instruct"   # CosyVoice 2 mode: "instruct" or "cross_lingual"
 
     @property
     def field(self) -> str:
@@ -271,11 +273,17 @@ class Mandarin(Language):
     name = "Mandarin"
     whisper = "zh"
     # "Please read this sentence aloud in Mandarin", worded like the Korean one.
-    # T25 chooses between this instruct mode and cross-lingual mode.
+    # Only used in instruct mode, which Mandarin does not use by default (below).
     instruction = "请用普通话朗读这句话。<|endofprompt|>"
     unit = "characters"
     # Mandarin is read at about 4-6 characters per second; live selling runs faster.
+    # T25 takes (punctuation pauses included) ran 3-5 characters per second.
     units_per_s = (2.0, 9.0)
+    # T25, 10 hardest lines x 2 seeds per mode (tools/try_tts_modes.py, laptop-5090):
+    # no broken first take in either mode; Whisper character error mean 0.011
+    # (cross-lingual) vs 0.021 (instruct); median 3.66 vs 4.58 characters per second.
+    # Mandarin comes out shorter than the English lines, so the slower mode fits better.
+    tts_mode = "cross_lingual"
 
     def spoken_form(self, text: str) -> str:
         """Numbers and prices read in Chinese (39.99英镑 -> 三十九点九九英镑, 2年 -> 两年).

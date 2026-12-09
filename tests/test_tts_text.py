@@ -139,3 +139,10 @@ def test_zh_script_has_no_digits_left(name):
     for line in json.loads(path.read_text(encoding="utf-8")):
         said = tts.spoken_form(line["zh"], "zh")
         assert not re.search("[0-9]", said), f"line {line['line_id']}: {said}"
+
+
+def test_tts_mode_per_language():
+    """Korean keeps instruct mode (T7); Mandarin uses cross-lingual (chosen in T25)."""
+    assert languages.KOREAN.tts_mode == "instruct"
+    assert languages.MANDARIN.tts_mode == "cross_lingual"
+    assert {lang.tts_mode for lang in languages.LANGUAGES.values()} <= set(tts.MODES)

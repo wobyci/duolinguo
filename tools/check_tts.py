@@ -28,6 +28,19 @@ from rapidfuzz.distance import Levenshtein  # noqa: E402
 from sidecar import asr, languages  # noqa: E402
 
 
+def transcribe(model, wav: Path, lang: languages.Language) -> str:
+    """What Whisper hears in `wav`, in `lang`."""
+    segments, _ = model.transcribe(decode_audio(str(wav)), language=lang.whisper,
+                                   condition_on_previous_text=False)
+    return " ".join(s.text.strip() for s in segments)
+
+
+def char_error(lang: languages.Language, text: str, heard: str) -> float:
+    """Character error rate over spoken units of `spoken_form(text)` against `heard`."""
+    want, got = lang.sounds(text), lang.sounds(heard)
+    return Levenshtein.distance(want, got) / len(want)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     languages.add_argument(parser)
@@ -50,15 +63,12 @@ def main() -> int:
         wav = tts_dir / f"{line['line_id']}.wav"
         if not wav.exists():
             continue
-        segments, _ = model.transcribe(decode_audio(str(wav)), language=lang.whisper,
-                                       condition_on_previous_text=False)
-        heard = " ".join(s.text.strip() for s in segments)
+        heard = transcribe(model, wav, lang)
         text = line[lang.field]
-        want, got = lang.sounds(text), lang.sounds(heard)
         seconds = soundfile.info(wav).duration
         results.append({
             "line_id": line["line_id"],
-            "cer": round(Levenshtein.distance(want, got) / len(want), 3),
+            "cer": round(char_error(lang, text, heard), 3),
             "seconds": round(seconds, 2),
             rate_key: round(lang.syllables(text) / seconds, 2),
             "said": lang.spoken_form(text),

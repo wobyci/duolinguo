@@ -652,3 +652,39 @@
 - Mandarin is likely shorter than English when spoken; line lengths were not compared with the English timing (that is T26).
 - **Note for Jun (repeat from T23):** viewers in mainland China fall under China's own AI-content labelling rules; not
   researched or decided here.
+
+## T25 Mandarin TTS with the cloned voice: done (2026-12-09)
+
+- **Jun: please listen to `out/tts_zh/` before relying on it.** Nobody has heard the audio; everything here is measured
+  by machine (Whisper and speaking rate).
+- **Check passed on the first run** (laptop-5090): `python bench/tts_bench.py --lang zh` → `failures=0`, `RTF=0.162`
+  (limit 0.5; overall 0.157, worst line 0.283; 70 lines, 319.7 s of audio in 50.1 s, no line needed a retry, peak
+  whole-GPU memory 5143 MiB of the 20480 MiB budget). `python tools/check_tts.py --lang zh` → mean character error
+  **0.024** (limit 0.10), median 0.000, **0 lines over 0.30** (worst 0.227, line 16).
+- **Mode choice: cross-lingual.** `tools/try_tts_modes.py` (new) said the 10 hardest lines (the Latin names on 4, 22, 42,
+  then the longest lines with numbers: 66, 43, 52, 44, 8, 45, 20) with 2 seeds per mode, same voice prompt as Korean
+  (laptop-5090):
+
+  | mode | takes | broken 1st takes | failed | mean CER | max CER | median chars/s | RTF |
+  |---|---|---|---|---|---|---|---|
+  | instruct (`请用普通话朗读这句话。`) | 20 | 0 | 0 | 0.021 | 0.176 | 4.58 | 0.172 |
+  | cross-lingual | 20 | 0 | 0 | 0.011 | 0.111 | 3.66 | 0.164 |
+
+  Both are clean (unlike Korean, where cross-lingual broke 15 of 20 hard lines). Cross-lingual read slightly better and
+  speaks slower; against the first English reading of the same lines, the takes were a median 0.67× the English length
+  (instruct 0.54×), so the slower mode leaves less to stretch in T26. Instruct may sound livelier; only listening can
+  say. In both modes the LLM does not hear the prompt audio, so voice similarity should be the same (not measured).
+- Code: `Language.tts_mode` (Korean `instruct`, unchanged; Mandarin `cross_lingual`) and a `mode` argument in
+  `CloneTTS`. `tools/check_tts.py` now has `transcribe` / `char_error` helpers (same scoring as before). New test
+  `test_tts_mode_per_language`. `pytest -q`: 146 passed, 1 skipped (before the new test).
+  Korean is unchanged: `python bench/fit_bench.py` still prints `placements=90`, `out_of_range=4`, `late_over_0.5s=2`.
+- Whole script (laptop-5090): 2.23–6.20 characters per second, median 3.86, inside the 2–9 limits of `speech_problem`.
+- How it says the hard words (Whisper's reading, so check by ear): `BrewMate` was heard as "realmade" / "Rate";
+  prices came back as digits (59.99英镑, 39.99英镑), so they are said as numbers. Worst lines: 16 (往右拧 → 黄又宁, 法压壶 → 法压糊,
+  冷萃 → 冷脆), 47 (鼠尾草绿 → 熟维藏绿, an unusual colour name), 21 (够冲 → 构成), 15 (细研磨 → 细颜末). Listen to these first.
+- Whisper sometimes writes Traditional characters (清潔, 礦泉水, 英鎊); each counts as an error, so the CER is slightly
+  pessimistic.
+- **For T26:** `python bench/fit_bench.py --lang zh` on `out/tts_zh/` (laptop-5090): `placements=90 out_of_range=38
+  late_over_0.5s=3` (Korean T9 baseline was 92/36/7).
+- No new models or packages (CosyVoice 2 and faster-whisper `medium` as in Licences). Not run on laptop-3060
+  (TTS peaked at 5143 MiB whole-GPU here, with about 1.9 GB used by other programs before the start).
