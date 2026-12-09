@@ -566,3 +566,23 @@
 - Added: `sidecar/stages.py`, `tests/test_stages.py` (4 tests, CPU only), `bench/face_track_pauses.py`,
   `bench/gpu_contention.py`. Changed: `tools/render_lipsync_preview.py`, `sidecar/occlusion.py`. No new packages or
   models. All 108 tests pass (laptop-5090). No other runner started a run during this one.
+
+## T20 Lip-sync preview with the covered-mouth switch: done (2026-12-09, second attempt with Jun's changed check)
+
+- **Check passed** (laptop-5090): `python tools/render_lipsync_preview.py` exit 0 (`PASS`), `source_frames=3000
+  output_frames=3000`, per-stage timings printed, **`labelled_covered_kept=1.000`** (>= 0.95) and
+  **`labelled_clear_kept=0.010`** (<= 0.05). One check run. `tests/occlusion_labels.json` is unchanged.
+- Scoring (new in `tools/render_lipsync_preview.py`): per output frame the blend thread records the share of generated
+  picture (0 = camera picture; no face counts as camera). Labelled `covered` frames count as kept when that share is
+  < 1 (fully or fading); labelled `clear` frames count as kept only when it is 0. Frames in no range are not scored.
+  The script's PASS now also needs both limits, not only the frame counts.
+- Also printed, from the hand switch alone (ad-lib frames not counted as camera): `labelled_covered_kept_switch_only=1.000`,
+  `labelled_clear_kept_switch_only=0.001`. So the 1.0 % in the first number is almost all ad-lib frames inside `clear`
+  ranges (the camera picture is correct there), not wrong hand detections.
+- Unchanged from T20/T22 (laptop-5090): `covered_frames=163`, `covered_fade_frames=72`, `covered_0:21-0:23=22` (T17's labels
+  mark 19 of those 50 frames covered), face detected 3000/3000, 2814 frames dubbed. The re-render is pixel-identical to
+  `out/lipsync_preview_t20.mp4` (`psnr_vs_t20=inf`), so the video did not change; only the scoring is new.
+- Speed (laptop-5090, this run): `pipeline_fps=27.8` (T22: 27.1), MuseTalk 35.2 ms per source frame (37.25 per generated
+  frame), wall clock 36.0 ms per frame. VRAM peak 7824 MiB torch reserved (budget 20480).
+- Added/changed: `tools/render_lipsync_preview.py` only. No new packages or models. All 108 tests pass (laptop-5090).
+- Not run on laptop-3060.

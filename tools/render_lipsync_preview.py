@@ -102,6 +102,7 @@ TRANSCRIPT = OUT_DIR / "transcript.json"
 PREVIEW = OUT_DIR / "lipsync_preview.mp4"
 HANDS_SHEET = OUT_DIR / "lipsync_hands_t20.jpg"
 REFERENCE = OUT_DIR / "lipsync_preview_t20.mp4"
+LABELS = ROOT / "tests" / "occlusion_labels.json"
 
 SECONDS = 120
 FPS = 25
@@ -228,6 +229,8 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     sheet = {}          # frame index -> (camera, preview), for SHEET_FRAMES
     camera = np.full(wanted, np.nan, np.float32)   # the switch's weight per frame once settled
     batch_log = []      # (frames generated, seconds) per MuseTalk batch
+    shown = np.ones(wanted, np.float32)     # share of the generated picture in each output frame
+    switched = np.ones(wanted, np.float32)  # the same, from the hand switch alone
 
     # Between the stages. Frames are passed on, not copied. The pipes into the
     # occlusion stage and out of it are unbounded, so the two branches cannot
@@ -315,6 +318,8 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                 if index != expected:
                     raise RuntimeError(f"frame {index} arrived in place of {expected}")
                 weight = min(float(dub[index]), hand)
+                switched[index] = hand
+                shown[index] = 0.0 if box is None else weight
                 if mouth is None and not (box is None or weight == 0):
                     raise RuntimeError(f"frame {index} was skipped but needs a mouth (weight {weight})")
                 if box is not None and hand == 0:
@@ -374,7 +379,23 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     write_sheet(sheet)
     counts["gpu_starved_s"] = to_gpu.waited
     counts["batches"] = batch_log
+    counts["shown"] = shown
+    counts["switched"] = switched
     return counts
+
+
+def labelled_ranges(kind: str) -> np.ndarray:
+    """Frame numbers inside the labelled ranges of tests/occlusion_labels.json (first and last included)."""
+    labels = json.loads(LABELS.read_text(encoding="utf-8"))
+    return np.array([n for first, last in labels[kind] for n in range(first, last + 1)], int)
+
+
+def score_labels(weights: np.ndarray) -> tuple[float, float]:
+    """(share of `covered` frames showing the camera picture, whole or fading,
+    share of `clear` frames showing it whole). weights: generated-picture share per frame."""
+    covered, clear = labelled_ranges("covered"), labelled_ranges("clear")
+    covered, clear = covered[covered < len(weights)], clear[clear < len(weights)]
+    return float(np.mean(weights[covered] < 1)), float(np.mean(weights[clear] == 0))
 
 
 def write_sheet(sheet: dict) -> None:
@@ -462,6 +483,12 @@ def main() -> int:
           f"camera_kept={counts['kept']} mouth_covered={counts['covered']}")
     print(f"covered_frames={counts['covered_kept']} covered_fade_frames={counts['covered_fade']}")
     print(f"covered_0:21-0:23={counts['covered_window']} (of {WINDOW[1] - WINDOW[0]} frames)")
+    covered_kept, clear_kept = score_labels(counts["shown"])
+    print(f"labelled_covered_kept={covered_kept:.3f} labelled_clear_kept={clear_kept:.3f} "
+          f"(output frames against {LABELS.name}; ad-lib frames and frames with no face count as camera)")
+    switch_covered, switch_clear = score_labels(counts["switched"])
+    print(f"labelled_covered_kept_switch_only={switch_covered:.3f} "
+          f"labelled_clear_kept_switch_only={switch_clear:.3f} (the hand switch alone)")
     print(f"wrote {HANDS_SHEET} (frames {', '.join(map(str, SHEET_FRAMES))})")
     print(f"vram_peak_torch={torch.cuda.max_memory_reserved() / 2**20:.0f}MiB")
     print("per-stage ms/frame (each stage's own thread, working time; the stages overlap):")
@@ -484,7 +511,7 @@ def main() -> int:
     print(f"wrote {PREVIEW}")
     compare_with_reference(width, height)
     print(f"source_frames={source} output_frames={output}")
-    passed = output == source == SECONDS * FPS
+    passed = (output == source == SECONDS * FPS and covered_kept >= 0.95 and clear_kept <= 0.05)
     print("PASS" if passed else "FAIL")
     return 0 if passed else 1
 

@@ -246,7 +246,7 @@ misses by a small margin, run it again before counting it as a failure.
   Check: `python tools/render_dub_preview.py` exits 0 and prints `audio_dir=out/tts_ko_fit`, `out_of_range` ≤ 18,
   `late_over_0.5s` ≤ 2 and `adlib_dubbed=0`
 
-- [ ] **T20 Lip-sync preview with the covered-mouth switch** `model=sonnet effort=high` (check changed 2026-12-09 by Jun: the first check
+- [x] **T20 Lip-sync preview with the covered-mouth switch** `model=sonnet effort=high` (check changed 2026-12-09 by Jun: the first check
   asked for 40 covered frames in 0:21–0:23, but T17's own labels mark only 19 of those 50 frames `covered`)
   Re-render `out/lipsync_preview.mp4` with `python tools/render_lipsync_preview.py` (T17 occlusion switch, T19's
   dub track, T22's threaded pipeline). It already prints `covered_frames=` and `covered_0:21-0:23=` and saves
