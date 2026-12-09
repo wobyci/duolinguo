@@ -321,7 +321,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   Check: `python bench/tts_bench.py --lang zh` prints `failures=0` and RTF ≤ 0.5, and
   `python tools/check_tts.py --lang zh` prints a mean character error rate ≤ 0.10 with no line over 0.30
 
-- [ ] **T26 Mandarin lines that fit the English timing** `model=opus effort=xhigh`
+- [x] **T26 Mandarin lines that fit the English timing** `model=opus effort=xhigh`
   Like T16, for Mandarin. First measure with `python bench/fit_bench.py --lang zh` on `out/tts_zh/`. Mandarin is
   often shorter than English, so expect lines that are too short as well as too long: reword (same meaning, same
   numbers, prices and product name; fuller phrasing for short lines) into `out/script_zh_fit.json` (changed lines keep

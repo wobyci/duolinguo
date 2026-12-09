@@ -688,3 +688,56 @@
   late_over_0.5s=3` (Korean T9 baseline was 92/36/7).
 - No new models or packages (CosyVoice 2 and faster-whisper `medium` as in Licences). Not run on laptop-3060
   (TTS peaked at 5143 MiB whole-GPU here, with about 1.9 GB used by other programs before the start).
+
+## T26 Mandarin lines that fit the English timing: done (2026-12-09)
+
+- **Jun: please review the 33 reworded lines** in `out/script_zh_fit.json` and listen to `out/tts_zh_fit/`. The wording
+  is Claude's and nobody has heard the audio. `out/script_zh.json` was not written.
+- **Check passed on the first run** (laptop-5090):
+
+  | `python bench/fit_bench.py --lang zh` (laptop-5090) | placements | out_of_range (limit 18) | late_over_0.5s (limit 2) |
+  |---|---|---|---|
+  | T26 start: `out/tts_zh/` (T25 draft) | 90 | 38 (10 too long, 28 too short) | 3 (largest delay 1.28 s, line 36) |
+  | T26 result: `out/tts_zh_fit/` | 90 | **3** (1 too long, 2 too short) | **0** (largest delay 0.39 s, line 3) |
+
+  `pytest -q tests/test_script_zh_fit.py` 8 passed. `python tools/check_tts.py --lang zh --fit` (laptop-5090): 70 lines,
+  mean character error **0.021** (limit 0.10), median 0.000, **0 lines over 0.30** (worst 0.154, line 16).
+- Added `tools/make_script_zh_fit.py` (holds the new wording in `FIT`; writes the JSON and the audio, same behaviour and
+  options as the Korean tool: keeps lines a person changed in `out/script_zh.json`, will not overwrite a hand-edited
+  `out/script_zh_fit.json`, `--audio-only`, `--force`) and `tests/test_script_zh_fit.py` (every check of
+  `tests/test_script_zh.py` on the new file, plus: same numbers and Latin names as the draft, changed lines keep
+  `needs_review: true`). Nothing else changed; no new packages or models.
+- How: Mandarin was mostly too short (T25: a median 0.67× the English), so 24 lines got fuller phrasing and 9 long ones
+  were shortened. Candidates were synthesized with the line's own seed and scored by length against every English reading
+  of the line and by Whisper (3 rounds, about 100 takes; scratch script `out/try_t26.py`, not committed). The 37 unchanged
+  lines came out bit-identical to `out/tts_zh/`. Total Mandarin audio went from 319.7 s to 350.5 s; 2.43–6.04 characters
+  per second, median 3.79.
+- **Still out of range (no single length fits):** line 1 (read 8.42 s at the start and 4.5 s at 7:37; fitted to the
+  opening, so the second reading is played at 0.8× and pushes line 3 by 0.39 s), line 15 (17.5 s with a pause mid-line,
+  and 5.4 s; fits the second), line 51 (2.4 s and 4.8 s; unchanged, fits the first). Korean has the same three.
+- Surprises: length follows pauses more than characters. For line 1 a 21-character wording took 7.12 s and a
+  30-character one 5.08 s; for line 14 two 17-character wordings took 3.56 s and 7.12 s. One candidate for line 44 came
+  out as gibberish (Whisper character error 0.96) at a normal length, which `speech_problem` cannot catch; only the
+  Whisper check found it.
+- **Review these in particular:**
+  - **Prices** (same numbers, still `英镑`): 42 `这款BrewMate的原价，也就是平时的价格，是59.99英镑` (adds "that is, the usual
+    price"); 43 `但是呢，今晚只在这场直播里，价格只要39.99英镑！`; 44 `直接降价20英镑，相当于比原价整整便宜了三分之一！`.
+  - **Promises:** 45 free travel pouch for the first 100 orders (now `前100单的朋友`, with `而且还有福利` "there's another
+    perk"); 49 free shipping on all orders tonight; 50 `下单以后，一般3到5个工作日就能送到` ("after you order"); 52 30-day
+    return with full refund (`而且是全额退款`); 65 pouch only for the first 100 orders; 56 now `库存真的有限，大家千万不要犹豫`
+    ("stock really is limited, don't hesitate"): stronger urgency, must be true.
+  - **Added words:** 2 `关注按钮` (follow *button*, as in the English); 4 `给大家看一下` ("let me show you"); 9 `大家看`
+    ("look"); 10 `马上停下来` ("stops right away", a small product claim); 21 `刚好` ("just enough"); 47 the colours as
+    `第一种是黑色，第二种是银色，还有就是鼠尾草绿` ("the first is black, the second silver, and then sage green"); 58 adds
+    order words (先/再/然后); 64 says `不用` twice ("No, no app needed").
+  - **Dropped or changed:** 3 drops the repeated `特别`; 29 `千万别用水冲` ("never rinse it with water") instead of "don't
+    put it under the tap"; 35 `经常旅行的话，住酒店、去露营都很合适` drops "you" and "it"; 60 `闻闻` without `这个味道`; 61
+    `每天` for "every single day"; 67 `现在就点黄色购物袋下单吧！` ("tap the yellow bag now and order") instead of
+    `把它带回家吧`.
+  - **Listen first** (Whisper's reading): 16 (法压壶 → 法压弧, 冷萃 → 冷脆, 研磨 → 研膜), 15 and 13 (研磨/磨 heard as 颜末/膜),
+    47 and 48 (鼠尾草绿 → 熟维草绿). `BrewMate` (4, 42) is still heard as "Bluemate" / "broomate".
+- The wording is fitted to this one recording's pace, as with Korean (T16).
+- `python bench/fit_bench.py --lang ko` still prints `placements=90`, `out_of_range=4`, `late_over_0.5s=2`; no Korean file
+  was written. `pytest -q`: 156 passed (laptop-5090), with T23's `test_zh_script_has_no_digits_left` now running on
+  `out/script_zh_fit.json` instead of skipping.
+- The Mandarin previews do not exist yet (T27). Not run on laptop-3060 (TTS needs the same memory as T25).
