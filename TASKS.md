@@ -172,7 +172,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   Check: `python bench/follower_latency.py` prints `median_delay` ≤ 2.0, `lines` ≥ 68 and `false_adlib=0`,
   and `pytest -q tests/test_script_follower.py` passes
 
-- [ ] **T16 Korean lines that fit the English timing**
+- [x] **T16 Korean lines that fit the English timing**
   Reword the Korean lines that fall outside the 0.80–1.25 stretch range (same meaning, 해요체, same numbers,
   prices and product names). Start from `out/script_ko.json`, including any human review edits, and never
   overwrite it: write `out/script_ko_fit.json` (changed lines keep `needs_review: true`) and the audio to

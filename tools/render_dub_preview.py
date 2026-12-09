@@ -74,13 +74,14 @@ def speech_level(samples: np.ndarray) -> float:
     return float(np.sqrt(np.mean(active ** 2))) if len(active) else 0.0
 
 
-def place_lines(matched: list[dict], total: int, level: float) -> tuple[np.ndarray, list[dict]]:
+def place_lines(matched: list[dict], total: int, level: float,
+                tts_dir: Path = OUT_DIR / "tts_ko") -> tuple[np.ndarray, list[dict]]:
     """Build the Korean voice track and say where each line went."""
     voice = np.zeros(total, dtype=np.float32)
     placements = []
     free_from = 0  # first sample at which the next line may start
     for result in matched:
-        samples, rate = soundfile.read(OUT_DIR / "tts_ko" / f"{result['line_id']}.wav", dtype="float32")
+        samples, rate = soundfile.read(tts_dir / f"{result['line_id']}.wav", dtype="float32")
         stretched = stretch(samples, rate, result["end"] - result["start"])
         line = soxr.resample(stretched.samples, rate, SAMPLE_RATE).astype(np.float32)
 

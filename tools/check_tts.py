@@ -1,11 +1,12 @@
 """Sanity-check the generated Korean lines without listening to all of them.
 
-Run:  python tools/check_tts.py
+Run:  python tools/check_tts.py [--fit]
 
 Transcribes every out/tts_ko/<line_id>.wav with faster-whisper (Korean) and
 compares it with the text the TTS was asked to say. The error rate includes
 Whisper's own mistakes, so use it to pick lines to listen to, not as a score.
-Writes out/tts_check.json, worst lines first.
+Writes out/tts_check.json, worst lines first. With --fit it checks the reworded
+lines (out/script_ko_fit.json, out/tts_ko_fit/) and writes out/tts_check_fit.json.
 """
 
 import json
@@ -28,11 +29,12 @@ def sounds(text: str) -> str:
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    lines = json.loads((audio.OUT_DIR / "script_ko.json").read_text(encoding="utf-8"))
+    suffix = "_fit" if "--fit" in sys.argv[1:] else ""
+    lines = json.loads((audio.OUT_DIR / f"script_ko{suffix}.json").read_text(encoding="utf-8"))
     model, _ = asr.load_model("medium")
     results = []
     for line in lines:
-        wav = audio.OUT_DIR / "tts_ko" / f"{line['line_id']}.wav"
+        wav = audio.OUT_DIR / f"tts_ko{suffix}" / f"{line['line_id']}.wav"
         if not wav.exists():
             continue
         segments, _ = model.transcribe(decode_audio(str(wav)), language="ko",
@@ -49,10 +51,10 @@ def main() -> int:
             "heard": heard,
         })
     if not results:
-        print("no wavs in out/tts_ko")
+        print(f"no wavs in out/tts_ko{suffix}")
         return 1
     results.sort(key=lambda r: -r["cer"])
-    (audio.OUT_DIR / "tts_check.json").write_text(
+    (audio.OUT_DIR / f"tts_check{suffix}.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
     cers = sorted(r["cer"] for r in results)
     rates = sorted(r["syllables_per_s"] for r in results)

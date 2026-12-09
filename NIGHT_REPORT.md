@@ -328,6 +328,34 @@
 - `out/dub_preview.mp4`, `out/lipsync_preview.mp4` and `out/follower_real.json` were **not** regenerated, so the
   previews still play the two wrong lines until re-rendered.
 
+## T16 Korean lines that fit the English timing: done on the 2nd check run (2026-12-09)
+
+- **Jun: please review the 27 reworded lines** in `out/script_ko_fit.json` and listen to `out/tts_ko_fit/`. The
+  wording is Claude's and nobody has heard the audio. `out/script_ko.json` was not written.
+- Added `tools/make_script_ko_fit.py` (holds the new wording; writes the JSON and audio), `bench/fit_bench.py` and
+  `tests/test_script_ko_fit.py`. `place_lines` in `tools/render_dub_preview.py` now takes the audio folder, and
+  `tools/check_tts.py` has `--fit`. No new dependencies or models.
+- Check: **`placements=90`, `out_of_range=4`** (limit 18), **`late_over_0.5s=2`** (limit 2, no margin);
+  `pytest -q tests/test_script_ko_fit.py` 5 passed. The same script with the old audio gives 34 and 7.
+- Run 1 failed on lateness only (`late_over_0.5s=3`); rewording line 51 fixed it. After run 2 passed, line 52
+  (refund promise) was reworded again because Whisper heard "전액 환불" wrongly, and the check was re-run.
+- Whisper on the final audio (70 lines): mean character error 0.041, none over 0.3. Still listen to line 42
+  (product name heard as "블메트"), and lines 63 and 65.
+- Review these in particular, where fitting the time changed more than the phrasing:
+  - Shorter: 21 drops "enough for"; 32 drops "someone"; 60 drops "smell that"; 64 drops "No"; 67 says "buy now"
+    for "get yours"; 36 says "enjoy" for "you can have".
+  - Longer: 42, 43, 44 add emphasis around the prices (원래, 바로, 딱, 특별히, 자그마치). Check that these are
+    acceptable sales claims.
+  - Promises: 49 (free shipping), 51 (warranty, now "그라인더마다 2년 보증이에요"), 52 (refund).
+- **Still out of range:** line 15 (the broadcaster pauses mid-line, 17.5 s), line 26, and the second readings of
+  lines 1 and 51. The two late lines are 3 (1.35 s) and 5 (0.64 s), both after the second reading of line 1.
+- The wording is fitted to this one recording's pace. A faster or slower reading would put other lines out of
+  range, and the same text can come out at very different lengths from the TTS.
+- If Jun changes a line in `out/script_ko.json`, the tool keeps that text and says it was not reworded. If
+  `out/script_ko_fit.json` is edited, run `python tools/make_script_ko_fit.py --audio-only`.
+- **The previews do not use the new lines yet:** `tools/render_dub_preview.py` still reads `out/tts_ko/`.
+- All 81 tests passed (run before the last change to line 52; the script and text tests were re-run after it).
+
 ## Licences
 
 - MuseTalk 1.5 weights (`TMElyralab/MuseTalk` @ `b32b9e5e`, `musetalkV15/unet.pth`) and code
