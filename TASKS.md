@@ -143,7 +143,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   edge at the mask border (gradient check), and `bench` prints fps ≥ 150 at 1280×720.
   Check: `pytest -q tests/test_blend.py`
 
-- [ ] **T13 End-to-end offline preview (voice + lips)**
+- [x] **T13 End-to-end offline preview (voice + lips)**
   `tools/render_lipsync_preview.py`: first 2 min of the sample clip → face track → MuseTalk driven by the
   dub track from T9 → blend → `out/lipsync_preview.mp4` with the Korean audio.
   Print overall fps of the whole video pipeline and per-stage ms/frame.

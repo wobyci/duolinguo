@@ -248,6 +248,38 @@
 - This commit also carries the T11 entry here and its `[!]` mark in `TASKS.md`. The T11 code is still
   uncommitted; T13 needs `sidecar/lipsync.py` and `tools/setup_musetalk.py`.
 
+## T13 End-to-end offline preview (voice + lips): done (2026-12-09)
+
+- **Jun: please watch `out/lipsync_preview.mp4` with sound.** Nobody has, so lip-sync accuracy, flicker and the
+  transitions are not judged.
+- Added `tools/render_lipsync_preview.py` (decode, face track, MuseTalk driven by `out/dub_voice_ko.wav`, blend,
+  NVENC encode; audio is `out/dub_mix.wav`). No new dependencies or models.
+- Check `python tools/render_lipsync_preview.py`: passed, **3000 source frames, 3000 output frames**. Run twice
+  (the second after the memory fix below); the numbers are from the second. RTX 3060 Laptop, 720×1280, full VAE,
+  fp16, batch 8. Face detected on 3000/3000 frames.
+- **Whole pipeline: 6.6 fps** (120 s of video took 456 s; live needs 25). ms per frame: decode 9.8, face track +
+  crop 33.8, audio features 0.1, MuseTalk 86.9, blend + label 16.9, encode 3.8, other 0.9, total 152.2.
+  Decode and encode are only the time spent waiting on their ffmpeg pipes.
+- Face tracking (about 8 ms in T10) and blending (about 2 ms in T12) are much slower here than on their own. The
+  cause was not investigated. MuseTalk alone is over the 40 ms budget, as in T11.
+- **Hands near the mouth are visibly broken:** around 0:21-0:23 fingers are smeared or partly erased
+  (`out/lipsync_hands.jpg`: camera above, preview below). This needs an occlusion mask or a fallback to the
+  camera frame before viewers see it.
+- The generated mouth is softer than the camera picture, as noted in T11/T12.
+- Where the Korean voice is silent, MuseTalk is given silence. During unmatched English with no dub over it
+  (23 frames here) the camera picture is kept.
+- Every frame has an "AI-generated" label, top left. It is English only; the wording and language that Korea's AI
+  Basic Act requires were not checked. `out/dub_preview.mp4` still has no label.
+- Colour: in a strip near the top of the frame, PSNR against the source averages 48 dB (chroma 53 dB). The
+  lowest frames (30 dB) are around 0:23, where the broadcaster leans in and the face reaches the strip.
+- **GPU memory fix in `sidecar/lipsync.py`:** recording the CUDA graphs briefly reserved 6152 MiB, more than the
+  card has (T11's bench reset its peak counter afterwards, so it did not show). All warm-ups now run before the
+  first capture: 4854 MiB. Peak over the whole preview run: 4954 MiB. `bench/musetalk_fps.py` was not re-run.
+- All 71 tests pass.
+- This commit also carries the T11 code (`sidecar/lipsync.py`, `tools/setup_musetalk.py`,
+  `tools/compare_musetalk_vae.py`, `bench/musetalk_fps.py`, `tests/test_lipsync.py`), which the preview needs.
+  T11 stays `[!]`.
+
 ## Licences
 
 - MuseTalk 1.5 weights (`TMElyralab/MuseTalk` @ `b32b9e5e`, `musetalkV15/unet.pth`) and code
