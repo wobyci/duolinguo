@@ -150,7 +150,8 @@ while ((Get-Date) -lt $stopTime) {
     Log "claude exited with code $exit"
 
     # ---- Usage limit handling ----
-    $reset = Get-LimitResetTime $out
+    # Only a failed run can be a limit stop: a finished run's summary may itself mention "usage limit"
+    $reset = if ($exit -ne 0) { Get-LimitResetTime $out } else { $null }
     if ($reset -ne $null) {
         if ($reset -eq [datetime]::MinValue) {
             $reset = (Get-Date).AddMinutes($unknownLimitBackoff)
