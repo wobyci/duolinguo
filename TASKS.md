@@ -218,3 +218,56 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   `tests/test_occlusion.py`: ≥ 95 % of `covered` frames are flagged, ≤ 5 % of `clear` frames are flagged,
   and the detector averages ≤ 10 ms per frame.
   Check: `pytest -q tests/test_occlusion.py`
+
+## Phase F — First nights on `laptop-5090` (added 2026-12-09)
+
+These tasks were written for `laptop-5090`; T18 and T22 measure speed there. Code must still run correctly on
+`laptop-3060` (6 GB). Speed numbers measured while someone also uses the machine are noisier: if a speed check
+misses by a small margin, run it again before counting it as a failure.
+
+- [ ] **T18 MuseTalk speed on laptop-5090**
+  T11 stays `[!]` (it failed on `laptop-3060`); do not change its mark. Make the batch sizes in
+  `bench/musetalk_fps.py` and `tools/render_lipsync_preview.py` come from the machine's VRAM budget
+  (`sidecar.machine.detect().vram_budget_mib`) instead of constants sized for 6 GB, keeping today's values when the
+  budget is 6144 MiB. Same model as T11: MuseTalk 1.5 as published, full VAE, fp16, 256×256 crop. Report the
+  per-stage ms and which batch size won, and how much headroom is left under 40 ms per frame.
+  Check: `python bench/musetalk_fps.py` run 3 times prints `fps` ≥ 25 at 256×256 in at least 2 of the 3 runs,
+  and `pytest -q tests/test_lipsync.py` passes
+
+- [ ] **T19 Dub preview with the new follower and the fitted Korean lines**
+  `tools/render_dub_preview.py` still reads `out/tts_ko/` and has no AI label. Make it use `out/tts_ko_fit/` by
+  default (`--audio-dir out/tts_ko` gives the old one) and burn the same "AI-generated" label as
+  `tools/render_lipsync_preview.py` into `out/dub_preview.mp4` (re-encode with NVENC; keep 25 fps and the frame
+  count). Print `audio_dir=`, `out_of_range=`, `late_over_0.5s=` (same counting as `bench/fit_bench.py`) and
+  `adlib_dubbed=` (placements whose English span overlaps `ADLIB_SPANS` in `bench/follower_latency.py`).
+  Check: `python tools/render_dub_preview.py` exits 0 and prints `audio_dir=out/tts_ko_fit`, `out_of_range` ≤ 18,
+  `late_over_0.5s` ≤ 2 and `adlib_dubbed=0`
+
+- [ ] **T20 Lip-sync preview with the covered-mouth switch**
+  Re-render `out/lipsync_preview.mp4` with `python tools/render_lipsync_preview.py`, now that it has the T17
+  occlusion switch and T19's dub track. Make it print `covered_frames=` (frames where the camera picture was kept
+  because of a hand or object) and `covered_0:21-0:23=` (of the 50 frames from 0:21.00 to 0:23.00). Save
+  `out/lipsync_hands_t20.jpg` laid out like `out/lipsync_hands.jpg` (camera above, preview below, around 0:22).
+  Check: the script exits 0, prints `source_frames=3000 output_frames=3000`, per-stage timings, and
+  `covered_0:21-0:23` ≥ 40
+
+- [ ] **T21 Live ASR input for the script follower**
+  T15 made the follower decide in time, but assumed each word arrives the moment it is spoken. Add
+  `sidecar/live_asr.py`: audio arrives in 0.5 s chunks; faster-whisper on a rolling window with a word-agreement
+  rule (a word is final once two passes agree on it), feeding `ScriptFollower` live mode word by word.
+  `bench/live_asr.py` runs `out/audio_16k.wav` on a simulated clock: a chunk exists at its end time, and a
+  decision happens at max(chunk arrival, end of the previous pass) + that pass's measured compute time, so ASR time
+  is included and the bench does not need to run in real time. Print `median_delay=` and `p90_delay=` (seconds
+  from a line's end in `out/follower_real.json` to its decision), `lines=`, `false_adlib=` (same two ad-libs as
+  T15), `rtf=` (compute time / audio time) and the model name. Must also fit in 6 GB.
+  Check: `python bench/live_asr.py` prints `median_delay` ≤ 2.0, `lines` ≥ 65, `false_adlib=0` and `rtf` ≤ 0.5
+
+- [ ] **T22 Whole lip-sync pipeline at live speed on laptop-5090**
+  T13 measured 6.6 fps on `laptop-3060` (face track 33.8 ms in the pipeline against 8 ms on its own; MuseTalk
+  86.9 ms). Make `tools/render_lipsync_preview.py` faster without changing models or quality: run decode, face
+  track and occlusion on CPU threads while the GPU runs MuseTalk, find why face tracking is slower in the pipeline,
+  and use the T18 batch size. Same models and settings as T20 (MuseTalk 1.5 published, full VAE, 256×256 crop).
+  Save the T20 render first as `out/lipsync_preview_t20.mp4` and compare against it.
+  Check: `python tools/render_lipsync_preview.py` prints `pipeline_fps` ≥ 25 and `source_frames=3000
+  output_frames=3000`, and frames at 0:10, 0:30, 1:00 and 1:30 differ from `out/lipsync_preview_t20.mp4` by
+  PSNR ≥ 35 dB (print `psnr_vs_t20=` with the lowest of the four)
