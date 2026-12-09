@@ -199,8 +199,65 @@
 - For T11: the framing imitates MuseTalk's own crop but does not use its landmark model. If the mouth looks
   wrong, tune `NOSE_BRIDGE` and `CHIN_MARGIN`.
 
+## T11 MuseTalk setup + speed benchmark: NOT PASSED, marked [!] (2026-12-09)
+
+- **MuseTalk 1.5 is installed and works, but is too slow on this laptop.** Check `python bench/musetalk_fps.py`:
+  **`fps=11.1`** (needs 25), run twice (11.3, then 11.1). RTX 3060 Laptop, 256×256 crop, fp16, batch 8, CUDA
+  graphs, 750 frames, peak 4782 MiB reserved by torch.
+- Marked [!] after 2 check runs, not 3 (rule 4: the limit looks out of reach for the published model here).
+  Per frame: VAE encode 40.4 ms, UNet 12.8 ms, VAE decode 37.6 ms; 25 fps allows 40 ms in total. The GPU sat
+  at its power cap (about 115 W, 82-86 °C) in the VAE steps. cuDNN autotuning and channels-last did not help.
+  TensorRT and `torch.compile` were not tried.
+- MuseTalk's own "real-time" method (VAE encodings prepared beforehand from a looped video) reaches only
+  19.8 fps here, and does not fit a live camera, where every frame is new.
+- A 4090 (the planned Phase 2 card) was **not measured**. Run the same command there before changing the model.
+- **Decision for Jun: a smaller VAE (TAESD) gives 51.1 fps** (`--vae tiny`, batch 16, 3058 MiB; batch 8: 47.7).
+  I did not count it as passing: it replaces part of MuseTalk, and the UNet was not trained with it.
+  Compared with the published model on line 1 (208 frames): mouth PSNR 32.1 dB, mouth movement correlates 0.93,
+  mouth detail (Laplacian variance) 26 against 35. By eye, teeth and lips are softer and the skin is warmer.
+  See `out/vae_compare.jpg`, `out/vae_compare_mouth.png` (input, full, tiny) and the two sample videos.
+- **Even the published model is much softer than the camera picture** (mouth detail 35 against 131 for the
+  input crop): stubble and skin creases disappear. This may matter more for the Phase 0 quality bar than speed.
+- Samples: `out/musetalk_sample.mp4` (published model) and `out/musetalk_sample_tiny.mp4`. **Nobody has watched
+  them with sound**, so lip-sync accuracy is not judged.
+- Added `sidecar/lipsync.py`, `tools/setup_musetalk.py`, `tools/compare_musetalk_vae.py`,
+  `bench/musetalk_fps.py` and `tests/test_lipsync.py`. No new Python packages. MuseTalk's package (and its
+  mmpose/mmcv dependencies) is not used; T10's crops are fed straight to the model. One change from upstream:
+  the VAE takes the mean of the latent distribution instead of a random sample.
+- All 61 tests pass, including audio features identical to MuseTalk's own code.
+- **These T11 files are not committed** (the check did not pass), nor are the edits to `TASKS.md` and this report.
+  They are in the working tree on `night/lipsync`.
+- For T12/T13: the code is usable as it is. `MuseTalk()` is the published model; offline previews do not need
+  25 fps. The model repaints the whole crop and shifts colour, so blend only the lower face.
+
+## T12 Feathered blend back into the frame: done (2026-12-09)
+
+- Added `sidecar/blend.py` (soft-edged lower-face mask, colour match, GPU blend), `bench/blend_bench.py` and
+  `tests/test_blend.py`. No new dependencies or models.
+- Check `pytest -q tests/test_blend.py`: 10 passed, on the first run. All 71 tests pass.
+- `python bench/blend_bench.py`: **461 fps** on 720×1280 (median face box, 410 px), 295 fps at the largest box
+  (664 px), 606 fps when the frame is already on the GPU; 46 MiB of torch memory. RTX 3060 Laptop. This is the
+  blend alone, with the upload and copy back of the face region; decode, tracking and MuseTalk are not in it.
+- Outside the mask, pixels are unchanged. The tests use stand-in crops, not MuseTalk output.
+- Real MuseTalk output was checked by eye on 6 frames of line 1 (`out/blend_preview.jpg`: camera, blend without
+  colour match, blend with it; `out/blend_preview_full.png`): I saw no hard edge or obvious seam. The colour
+  match makes only a subtle difference on these. **Still images only**, so flicker over time is not judged.
+- **The blended lower face is clearly softer than the camera picture** (stubble, creases and teeth detail are
+  lost), as noted in T11. Blending does not fix it.
+- **Hands in front of the mouth are painted over** (see T10). There is no occlusion mask.
+- This commit also carries the T11 entry here and its `[!]` mark in `TASKS.md`. The T11 code is still
+  uncommitted; T13 needs `sidecar/lipsync.py` and `tools/setup_musetalk.py`.
+
 ## Licences
 
+- MuseTalk 1.5 weights (`TMElyralab/MuseTalk` @ `b32b9e5e`, `musetalkV15/unet.pth`) and code
+  (`TMElyralab/MuseTalk` @ `c7513c27`): MIT, and the README says the model may be used commercially.
+  **Flag:** the README and LICENSE notes also say the weights were trained on HDTF and private data, and to
+  "communicate with the HDTF owner about commercialization issues". Clear this before commercial use.
+- `stabilityai/sd-vae-ft-mse` @ `31f26fde` (VAE used by MuseTalk): MIT per the model card.
+- `openai/whisper-tiny` @ `169d4a43` (audio features): Apache-2.0 per the model card.
+- TAESD (`madebyollin/taesd` @ `614f7681`, optional tiny VAE): MIT per the model card.
+- MuseTalk's other helpers (DWPose, face parsing, S3FD, SyncNet) were not downloaded.
 - YuNet face detector (`opencv/face_detection_yunet` @ `3cc26e7f`, `face_detection_yunet_2023mar.onnx`): MIT,
   commercial use allowed. It was trained on WIDER Face; that dataset's terms were not checked.
 - OpenCV (`opencv-python-headless` 4.11.0.86): Apache-2.0. The wheel also bundles FFmpeg libraries under the LGPL.

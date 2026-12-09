@@ -129,14 +129,14 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   detection rate, crop-centre jitter (mean px frame-to-frame), fps.
   Check: detection rate ≥ 95 %, jitter ≤ 3 px, fps ≥ 60 (all printed by the bench)
 
-- [ ] **T11 MuseTalk setup + speed benchmark**
+- [!] **T11 MuseTalk setup + speed benchmark** (11.1 fps on the RTX 3060 Laptop, needs 25; see NIGHT_REPORT.md)
   Install MuseTalk and weights into `models/`. Run it on crops from T10, driven by one Korean line from
   `out/tts_ko/`. Save `out/musetalk_sample.mp4` (crop only).
   `bench/musetalk_fps.py`: prints GPU, crop size, batch size, fps, VRAM peak. Try fp16 and a few batch
   sizes; report the best.
   Check: `python bench/musetalk_fps.py` prints fps ≥ 25 at 256×256 crop
 
-- [ ] **T12 Feathered blend back into the frame**
+- [x] **T12 Feathered blend back into the frame**
   `sidecar/blend.py`: paste the generated mouth region back into the full frame with a feathered mask
   (lower-face only, soft edges, colour-match to the surrounding skin), done in torch on the GPU.
   `tests/test_blend.py`: on 10 frames, pixels outside the mask are unchanged (max diff ≤ 1), no hard
