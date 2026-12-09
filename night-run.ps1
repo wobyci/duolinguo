@@ -150,8 +150,11 @@ while ((Get-Date) -lt $stopTime) {
     Log "claude exited with code $exit"
 
     # ---- Usage limit handling ----
-    # Only a failed run can be a limit stop: a finished run's summary may itself mention "usage limit"
-    $reset = if ($exit -ne 0) { Get-LimitResetTime $out } else { $null }
+    # A limit stop is a failed run, or a run whose last line is a limit message (in case a CLI version exits 0).
+    # The whole output of a finished run is not searched: its summary may itself mention "usage limit".
+    $lastLine = (($out -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)
+    $limitLine = $lastLine -and $lastLine.Length -lt 300 -and $lastLine -match '(?i)(hit your .*limit|usage limit|limit reached|out of (extra )?usage)'
+    $reset = if ($exit -ne 0) { Get-LimitResetTime $out } elseif ($limitLine) { Get-LimitResetTime $lastLine } else { $null }
     if ($reset -ne $null) {
         if ($reset -eq [datetime]::MinValue) {
             $reset = (Get-Date).AddMinutes($unknownLimitBackoff)
