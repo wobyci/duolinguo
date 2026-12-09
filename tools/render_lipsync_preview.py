@@ -41,6 +41,7 @@ import torch  # noqa: E402
 
 from sidecar import face_track, lipsync, machine, occlusion  # noqa: E402
 from sidecar.blend import Blender  # noqa: E402
+from sidecar.label import LABEL, add_label  # noqa: E402,F401
 from sidecar.script_follower import follow, load_script  # noqa: E402
 
 VIDEO = ROOT / "samples" / "host_10min.mp4"
@@ -54,7 +55,6 @@ PREVIEW = OUT_DIR / "lipsync_preview.mp4"
 SECONDS = 120
 FPS = 25
 FADE_FRAMES = 3     # into and out of the kept camera picture
-LABEL = "AI-generated"
 STAGES = ("decode", "face_track", "occlusion", "audio_features", "musetalk", "blend", "encode")
 
 
@@ -153,14 +153,6 @@ def open_encoder(width: int, height: int, target: Path) -> subprocess.Popen:
          "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(target)],
         stdin=subprocess.PIPE)
-
-
-def add_label(frame: np.ndarray) -> None:
-    scale = frame.shape[1] / 720
-    origin = (round(20 * scale), round(48 * scale))
-    for colour, thickness in (((0, 0, 0), 6), ((255, 255, 255), 2)):
-        cv2.putText(frame, LABEL, origin, cv2.FONT_HERSHEY_SIMPLEX, scale, colour,
-                    max(1, round(thickness * scale)), cv2.LINE_AA)
 
 
 def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,

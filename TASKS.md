@@ -234,7 +234,7 @@ misses by a small margin, run it again before counting it as a failure.
   Check: `python bench/musetalk_fps.py` run 3 times prints `fps` ≥ 25 at 256×256 in at least 2 of the 3 runs,
   and `pytest -q tests/test_lipsync.py` passes
 
-- [ ] **T19 Dub preview with the new follower and the fitted Korean lines**
+- [x] **T19 Dub preview with the new follower and the fitted Korean lines**
   `tools/render_dub_preview.py` still reads `out/tts_ko/` and has no AI label. Make it use `out/tts_ko_fit/` by
   default (`--audio-dir out/tts_ko` gives the old one) and burn the same "AI-generated" label as
   `tools/render_lipsync_preview.py` into `out/dub_preview.mp4` (re-encode with NVENC; keep 25 fps and the frame

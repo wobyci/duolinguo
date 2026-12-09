@@ -416,3 +416,23 @@
 - Not run in this task: `tools/render_lipsync_preview.py` end to end with batch 16. T20 re-renders it; not running it
   here keeps `out/lipsync_preview.mp4` as it was.
 - All 97 tests pass (laptop-5090). No new packages or models. `out/musetalk_sample.mp4` was rewritten (laptop-5090).
+
+## T19 Dub preview with the new follower and the fitted Korean lines: done (2026-12-09)
+
+- **Check passed on the 1st run** (laptop-5090): `python tools/render_dub_preview.py` exit 0, `audio_dir=out/tts_ko_fit`,
+  `out_of_range=4` (≤ 18), `late_over_0.5s=2` (≤ 2), `adlib_dubbed=0`. Same counts as `bench/fit_bench.py` on the
+  same machine (placements=90, out_of_range=4, late_over_0.5s=2). T9 baseline with `out/tts_ko`: 92 / 36 / 7.
+- `tools/render_dub_preview.py` now reads `out/tts_ko_fit/` by default (`--audio-dir out/tts_ko` gives the T9 audio).
+  For the fit dir it refuses to run if a wav is missing or older than its wording (same manifest check as `fit_bench`).
+  It uses the same `follow()` as T15/T16, so placements match `fit_bench`.
+- **"AI-generated" label burned into every frame** of `out/dub_preview.mp4`. The label code moved to `sidecar/label.py`;
+  `tools/render_lipsync_preview.py` imports it from there, so both previews draw the same label in the same place.
+  Video re-encoded with h264_nvenc (p5, CQ 19, bt709, same settings as the lip-sync preview) instead of stream copy:
+  `source_frames=14969 output_frames=14969 output_fps=25/1`, video 598.760 s, audio 598.760 s (laptop-5090).
+  Encode took 73.4 s for the 10 min clip, about 204 fps (laptop-5090, decode + label + NVENC on one CPU thread).
+- Other numbers (laptop-5090): 90 lines matched, 69 distinct, 15 unmatched stretches; 6 lines delayed, max delay
+  1.35 s; ad-lib audio untouched (max_change 0.000000); `korean_over_adlib=0.6s`; `clipped_samples=10` in the mix
+  (clipped at ±1.0; not listened to, worth a lower dub level later).
+- Frame at 0:30 checked by eye: label visible top-left (`out/dub_preview_label_t19.jpg`).
+- New outputs overwrite `out/dub_voice_ko.wav`, `out/dub_mix.wav` and `out/dub_placements.json`, which T20 uses for the
+  lip-sync preview. No new packages or models.
