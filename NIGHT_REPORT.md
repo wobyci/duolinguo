@@ -173,8 +173,37 @@
 - Offline only: it uses each English line's end time to set the stretch, which a live run does not know when the
   line starts.
 
+## T10 Face tracking + mouth crop: done on the 2nd check run (2026-12-09)
+
+- Added `sidecar/face_track.py` (YuNet detector, One-Euro smoothing, 256×256 square crop with the nose bridge at
+  the centre and the chin near the bottom), `bench/face_track_bench.py` and `tests/test_face_track.py`. Pinned
+  `opencv-python-headless==4.11.0.86`.
+- Check `python bench/face_track_bench.py`: **detection 100.0 %, jitter 2.61 px, 100.8 fps** on 3000 frames of
+  720×1280, RTX 3060 Laptop. Per frame: decode 1.64 ms, detect + smooth 7.63 ms, crop 0.65 ms.
+- Run 1 failed on speed only (58.1 fps, 2.56 px) with detection at 360 px wide. Run 2 uses 288 px.
+- Jitter has little margin (limit 3 px). It includes real head movement; p95 is 7.5 px, max 24 px. The smoothed
+  centre trails the unsmoothed one by 2.5 px on average, 5.5 px at p95, 12 px at worst.
+- Detection runs on **CPU**, an exception to "prefer GPU": the pip build of OpenCV has no CUDA.
+- **MediaPipe was not used.** `mediapipe` 1.3.0 ships a usage-log uploader in its DLL (Clearcut, to
+  `play.googleapis.com/log`). I found this by searching the files, then uninstalled it without importing it, so
+  what it would send was not checked. InsightFace was not used because its pretrained models are non-commercial.
+- Framing was checked by eye on the 18 frames of `out/face_track_sheet.jpg` (12 evenly spaced, 6 with the most
+  lag): the face is in the box and nose to chin is in the lower half in all of them. The other frames were not
+  viewed. Per-frame boxes are in `out/face_track.json`.
+- All 56 tests pass.
+- **Hands cross the face** (for example around 0:20 and 1:03). The face is still detected, but nothing marks the
+  mouth as covered, so T12/T13 would paint a generated mouth over the fingers. This needs an occlusion mask or a
+  fallback to the original frame.
+- Crop side is 305–664 px (median 410), largest when the broadcaster leans in. The 256 px MuseTalk output will be
+  scaled up about 1.6× typically and 2.6× at worst, so expect a softer mouth there.
+- For T11: the framing imitates MuseTalk's own crop but does not use its landmark model. If the mouth looks
+  wrong, tune `NOSE_BRIDGE` and `CHIN_MARGIN`.
+
 ## Licences
 
+- YuNet face detector (`opencv/face_detection_yunet` @ `3cc26e7f`, `face_detection_yunet_2023mar.onnx`): MIT,
+  commercial use allowed. It was trained on WIDER Face; that dataset's terms were not checked.
+- OpenCV (`opencv-python-headless` 4.11.0.86): Apache-2.0. The wheel also bundles FFmpeg libraries under the LGPL.
 - CosyVoice 2 (`FunAudioLLM/CosyVoice2-0.5B` @ `eec1ae6c`; code `FunAudioLLM/CosyVoice` @ `074ca6dc`):
   Apache-2.0, which allows commercial use. This covers the files shipped with the model, including
   `CosyVoice-BlankEN` (Qwen2 base), `campplus.onnx` and `speech_tokenizer_v2.onnx`; their upstream licences

@@ -44,6 +44,9 @@ wget==3.2
 rich==15.0.0
 onnxruntime==1.32.0
 
+# Face tracking (YuNet detector run by OpenCV, on CPU)
+opencv-python-headless==4.11.0.86
+
 # Tests
 pytest==8.3.4
 

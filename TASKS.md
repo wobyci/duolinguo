@@ -122,7 +122,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 
 ## Phase C — Lip sync (Phase 2 on the whiteboard)
 
-- [ ] **T10 Face tracking + mouth crop**
+- [x] **T10 Face tracking + mouth crop**
   `sidecar/face_track.py`: detect face per frame (InsightFace or MediaPipe, GPU if available),
   smooth the box over time (One-Euro or EMA), output a stable square crop around the lower face.
   `bench/face_track_bench.py` on the first 2 min of `samples/host_10min.mp4` at 720p prints:
