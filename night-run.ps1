@@ -100,7 +100,7 @@ If it fails 3 times, mark it [!] with the reason in NIGHT_REPORT.md and stop.
 Do only one task in this run.
 "@
 
-$allowed = "Read,Edit,Write,Glob,Grep,Bash(python:*),Bash(pip:*),Bash(pytest:*),Bash(ffmpeg:*),Bash(ffprobe:*),Bash(nvidia-smi),Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git log:*)"
+$allowed = "Read,Edit,Write,Glob,Grep,Bash(python:*),Bash(pip:*),Bash(pytest:*),Bash(ffmpeg:*),Bash(ffprobe:*),Bash(nvidia-smi),Bash(git clone:*),Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git log:*)"
 
 $lastTask = $null
 $sameTaskRuns = 0
