@@ -127,6 +127,27 @@
 - **For T8/T9:** compared with the first English reading of each line, 25 of 69 Korean lines fall outside the
   0.80–1.25 stretch range (12 too short, 13 too long, worst 1.84×). T9 will need to handle overlaps and gaps.
 
+## T8 Time-stretch to fit: done on the 2nd check run (2026-12-09)
+
+- Added `sidecar/stretch.py` (`stretch` / `stretch_file`; returns the audio, the applied ratio and a `clamped`
+  flag; ratio = output / input duration, 0.80-1.25) and `tests/test_stretch.py`. No new dependencies or models.
+- Check `pytest -q tests/test_stretch.py`: 15 passed. On lines 26, 56 and 45 at -15 % / +15 %: duration on
+  target to the millisecond shown, median F0 change between -1.29 % and +0.43 % (limit 3 %).
+- Run 1 used librosa's stock `time_stretch` (1024 window) and failed one case: line 45 at 0.85, median F0
+  -6.75 %. Replaced it with a phase-locked vocoder on librosa's STFT (2048 window), picked on all 70 lines
+  rather than the 3 test files. The test was not changed.
+- **The 3 % pitch limit does not hold for every line.** Over 70 lines at 0.80 / 0.85 / 1.15 / 1.25, median F0
+  moved more than 3 % in 35 of 280 cases (stock vocoder: 47), worst 14.3 %. The pitch itself appears unchanged:
+  comparing each output frame with the source frame it came from, the median shift was under 0.7 % in every
+  case. The likely cause is that vocoder artefacts change which frames the pitch tracker reads.
+- Intelligibility (Whisper character error, 70 lines): 0.035 unstretched, 0.032 at 0.80, 0.037 at 1.25.
+- **Jun: nobody has listened to stretched audio.** The numbers do not show whether it sounds natural. Try
+  `python -m sidecar.stretch out/tts_ko/45.wav out/stretch_45.wav --seconds 8.2`. If it sounds hollow or
+  smeared, Rubber Band is the usual better option, but it is GPL unless a commercial licence is bought, which
+  is why it was not used.
+- Runs on CPU (an exception to "prefer GPU"): 65 ms per line on average for a +15 % stretch.
+- For T9: a `clamped` result misses the target duration, so T9 has to handle the overlap or gap.
+
 ## Licences
 
 - CosyVoice 2 (`FunAudioLLM/CosyVoice2-0.5B` @ `eec1ae6c`; code `FunAudioLLM/CosyVoice` @ `074ca6dc`):

@@ -104,7 +104,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   `bench/tts_bench.py`: prints GPU, total lines, failures, average RTF.
   Check: `python bench/tts_bench.py` prints `failures=0` and RTF ≤ 0.5
 
-- [ ] **T8 Time-stretch to fit**
+- [x] **T8 Time-stretch to fit**
   `sidecar/stretch.py`: stretch a wav to a target duration without pitch change (pyrubberband or
   librosa phase vocoder), ratio clamped to 0.80–1.25; outside that range return the clamped result
   and a flag.
