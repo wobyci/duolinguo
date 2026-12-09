@@ -1,0 +1,34 @@
+{
+  "_comment": [
+    "Machines that run this repo (night runs, benchmarks). Read by sidecar/machine.py and tools/setup_env.py.",
+    "A machine is matched by its first NVIDIA GPU's name (gpu_name_regex, case-insensitive). First match wins.",
+    "torch_profile names platforms/torch-<profile>.txt. vram_budget_mib is the most VRAM our code may plan to use.",
+    "To add a machine: add an entry here, run `py -3.11 tools/setup_env.py`, then `pytest -q`.",
+    "A GPU with no entry still works: the profile is chosen by compute capability (fallback_profile_order) and the",
+    "budget is total VRAM minus fallback_reserve_mib, but setup_env.py warns until an entry is added."
+  ],
+  "torch_profiles": {
+    "cu124": {"min_compute_cap": 5.0, "max_compute_cap": 9.0, "description": "PyTorch 2.6.0, CUDA 12.4: GTX 10 to RTX 40 series"},
+    "cu128": {"min_compute_cap": 5.0, "max_compute_cap": 12.0, "description": "PyTorch 2.7.1, CUDA 12.8: adds Blackwell (RTX 50 series, sm_120)"}
+  },
+  "fallback_profile_order": ["cu124", "cu128"],
+  "fallback_reserve_mib": 2048,
+  "machines": [
+    {
+      "id": "laptop-3060",
+      "description": "Dev laptop, RTX 3060 Laptop GPU 6 GB (sm_86). First night runs, T1-T17.",
+      "gpu_name_regex": "RTX 3060 Laptop",
+      "torch_profile": "cu124",
+      "vram_budget_mib": 6144,
+      "notes": "MuseTalk as published: 11.1 fps (T11 fails). The full VAE at batch 16 does not fit."
+    },
+    {
+      "id": "laptop-5090",
+      "description": "Dev laptop, RTX 5090 Laptop GPU 24 GB (sm_120). From 2026-12-09.",
+      "gpu_name_regex": "RTX 5090 Laptop",
+      "torch_profile": "cu128",
+      "vram_budget_mib": 20480,
+      "notes": "Blackwell: needs the cu128 build, the cu124 build has no sm_120 kernels. MuseTalk as published: 26.3 fps. About 2 GB of VRAM is already used by the desktop."
+    }
+  ]
+}

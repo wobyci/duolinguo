@@ -56,6 +56,10 @@ sample clip ─► face track + mouth crop (InsightFace/MediaPipe) ─► MuseTa
 - `night-run.ps1`: overnight runner for headless `claude -p`. Handles the 5-hour usage limit (parses the reset
   time, sleeps, resumes; ends if the reset is after the stop time), marks a task `[!] STUCK` after 4 runs without
   progress, keeps Windows awake while it runs, and logs to `logs/`. Usage: `.\night-run.ps1 -StopAt "07:00" -Model sonnet`
+- `platforms/`: one entry per machine in `machines.json` (GPU name → PyTorch profile + VRAM budget) and one pinned
+  PyTorch build per profile (`torch-cu124.txt` for RTX 30/40, `torch-cu128.txt` for RTX 50 / Blackwell). Machines so far:
+  `laptop-3060` (RTX 3060 Laptop 6 GB) and `laptop-5090` (RTX 5090 Laptop 24 GB). `requirements.txt` holds the shared packages
+  only; `tools/setup_env.py` detects the machine and installs both in one pip call (`--check` verifies, `--show` prints the machine).
 - `prepare_samples.ps1`: converts a phone recording into `samples/host_10min.mp4` (720x1280 portrait by default, `-Orientation landscape` for 1280x720; 25 fps),
   copies `samples/script_en.txt`, and cuts `samples/voice_ref_30s.wav` (24 kHz mono).
   Usage: `.\prepare_samples.ps1 -Recording <video> -Script .\script_en.txt -VoiceStart 45`
@@ -68,7 +72,9 @@ sample clip ─► face track + mouth crop (InsightFace/MediaPipe) ─► MuseTa
 1. Record about 10 minutes of Jun reading `script_en.txt` to camera: landscape, eye level, front light, quiet room.
    Read it once through, then repeat parts, skip a few lines, and add 2–3 ad-libs.
 2. Run `prepare_samples.ps1` and listen to the voice reference once.
-3. Environment: Python 3.11 venv in `.venv` (night-run.ps1 activates it), CUDA PyTorch, ffmpeg on PATH, branch `night/lipsync` (never push from night runs).
+3. Environment: on a new machine, add it to `platforms/machines.json`, then run `py -3.11 tools/setup_env.py`
+   (Python 3.11 `.venv` with the PyTorch build for its GPU; night-run.ps1 activates it and re-checks it),
+   then `tools/setup_cosyvoice.py` and `tools/setup_musetalk.py`. ffmpeg on PATH, branch `night/lipsync` (never push from night runs).
 4. Start `night-run.ps1`.
 
 ## Morning review

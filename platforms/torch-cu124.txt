@@ -1,0 +1,8 @@
+# PyTorch build for GPUs up to compute capability 9.0 (RTX 30/40 series). Profile "cu124" in machines.json.
+# Do not install this file on its own: run `python tools/setup_env.py`, which installs it together with
+# requirements.txt in one pip call so nothing can swap torch for the CPU build from PyPI.
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchaudio==2.6.0+cu124
+# torch's own dependency, pinned here because the two builds need different versions
+sympy==1.13.1

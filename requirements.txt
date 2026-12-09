@@ -1,10 +1,17 @@
-# Python 3.11. Install into .venv with: pip install -r requirements.txt
+# Python 3.11. Packages shared by every machine, all pinned.
+#
+# Do NOT run `pip install -r requirements.txt` on its own. Install with:
+#     py -3.11 tools/setup_env.py
+# It first checks which machine this is (GPU name in platforms/machines.json), then installs the PyTorch
+# build for that GPU (platforms/torch-<profile>.txt: cu124 for RTX 30/40, cu128 for RTX 50 / Blackwell)
+# together with this file in one pip call. Without the torch pin in the same call, packages below that
+# only say "needs torch" let pip install the CPU build from PyPI.
+# torch, torchaudio and sympy are pinned in the platform files, never here.
+#
 # CosyVoice 2 source and weights are fetched separately: python tools/setup_cosyvoice.py
---extra-index-url https://download.pytorch.org/whl/cu124
+# MuseTalk 1.5 source and weights: python tools/setup_musetalk.py
 
-# GPU stack
-torch==2.6.0+cu124
-torchaudio==2.6.0+cu124
+# GPU stack (torch/torchaudio: see platforms/)
 numpy==2.1.3
 
 # Sidecar server
@@ -126,7 +133,6 @@ scikit-learn==1.9.1
 setuptools==65.5.0
 soupsieve==4.1.4
 soxr==1.2.0
-sympy==1.13.1
 threadpoolctl==3.8.0
 tiktoken==0.14.0
 tokenizers==0.21.4

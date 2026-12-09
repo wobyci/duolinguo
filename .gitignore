@@ -1,6 +1,7 @@
 # Raw recordings and prepared samples (large, personal face/voice data: never commit)
 /host_10min.mp4
 /recordings/
+/in/
 samples/
 *.mp4
 *.mov

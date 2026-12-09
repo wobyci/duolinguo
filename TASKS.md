@@ -7,9 +7,28 @@ We are prototyping a Korean version of scripted live-selling streams for AceStud
 This repo is a standalone **GPU sidecar prototype** in Python. It does NOT touch the
 AceStudioML app yet. Everything here runs offline on recorded samples first.
 
-Target machine: Windows, NVIDIA RTX 4090-class GPU, CUDA, Python 3.10/3.11.
-Tonight's dev machine: RTX 3060 Laptop GPU with 6 GB VRAM; Python 3.11.9 in `.venv`
-(torch 2.6.0+cu124 already installed; the runner puts `.venv` first on PATH). Keep VRAM use under 6 GB.
+Target machine (live): Windows, NVIDIA RTX 4090-class GPU, CUDA, Python 3.11.
+
+### Machines
+
+Night runs happen on more than one dev machine. Each one is an entry in `platforms/machines.json`
+(matched by GPU name). The runner runs `python tools/setup_env.py --check` before the first task, stops if
+`.venv` is wrong for the GPU, and puts the result line (machine id, GPU, VRAM budget) in your prompt.
+
+| Machine id | GPU | VRAM budget | PyTorch (profile) | Notes |
+|---|---|---|---|---|
+| `laptop-3060` | RTX 3060 Laptop, 6 GB, sm_86 | 6144 MiB | 2.6.0+cu124 (`cu124`) | First nights, T1–T17. MuseTalk 11.1 fps |
+| `laptop-5090` | RTX 5090 Laptop, 24 GB, sm_120 | 20480 MiB | 2.7.1+cu128 (`cu128`) | From 2026-12-09. Blackwell needs cu128. MuseTalk 26.3 fps |
+
+- Python 3.11.9 in `.venv` on every machine; the runner puts `.venv` first on PATH.
+- Keep VRAM use under the budget of the machine you are on. Settings that depend on the machine
+  (batch size, model size) come from `sidecar.machine.detect()` (`.vram_budget_mib`, `.id`), not from constants
+  sized for one GPU. Results must still be correct on the smallest machine (`laptop-3060`, 6 GB), even if slower.
+- Every benchmark number in `NIGHT_REPORT.md` names the machine id it was measured on. A threshold that
+  passes on one machine and fails on another is reported with both numbers.
+- A GPU with no entry still runs with guessed settings (`machine=unknown-...`). Do not add machine entries
+  yourself: say in `NIGHT_REPORT.md` that one is needed.
+
 The sample video is portrait 720×1280 @ 25 fps (vertical live-commerce framing). Wherever a task
 says 720p or 1280×720, use the sample's native 720×1280.
 
@@ -37,7 +56,11 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 6. If a task needs a file from "Human prep" that is missing, mark it `- [!] BLOCKED: missing <file>` and move on.
 7. Never delete or modify anything in `samples/`. Write outputs to `out/`, benchmarks to `bench/`,
    tests to `tests/`, code to `sidecar/`, helper scripts to `tools/`.
-8. Pin every dependency version in `requirements.txt`. Keep model weights in `models/` (git-ignored).
+8. Pin every dependency version: shared packages in `requirements.txt`; torch, torchaudio and sympy only in
+   `platforms/torch-<profile>.txt` (one per PyTorch build). Never `pip install torch` and never
+   `pip install -r requirements.txt` on its own: pip would swap in the CPU build. To add a package, pin it in
+   `requirements.txt`, then run `python tools/setup_env.py` (installs for this machine) and check its last line
+   says `env=OK`. Keep model weights in `models/` (git-ignored).
 9. For every model you download, record its name, version/commit and **licence** in
    `NIGHT_REPORT.md` under "Licences". Flag any licence that forbids commercial use.
 10. Prefer GPU (CUDA, fp16) everywhere. Every benchmark prints the GPU name from `nvidia-smi`.
@@ -47,7 +70,10 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 - `samples/host_10min.mp4` — 10 min of one broadcaster, front-facing, real studio lighting, selling a product
 - `samples/script_en.txt` — the selling script, one spoken line per line of text
 - `samples/voice_ref_30s.wav` — 30 s clean speech of the same broadcaster (for voice cloning)
-- Python 3.10/3.11, CUDA toolkit matching the installed PyTorch, ffmpeg on PATH, git branch `night/lipsync` created
+- Python 3.11, NVIDIA driver, ffmpeg on PATH, git branch `night/lipsync` created
+- Per machine: an entry in `platforms/machines.json`, then `py -3.11 tools/setup_env.py` (creates `.venv`, installs
+  the PyTorch build for its GPU plus `requirements.txt`, ends with `env=OK`), then `python tools/setup_cosyvoice.py`
+  and `python tools/setup_musetalk.py`. The PyTorch wheels bring their own CUDA libraries; no CUDA toolkit needed.
 
 ---
 

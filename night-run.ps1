@@ -8,6 +8,9 @@
 #   - Same task stuck across 4 runs (crash, timeout) -> runner marks it [!] and moves on
 #   - Keeps Windows awake only while this script runs (no power settings changed)
 #
+#   - Before the first task, checks that .venv has the right PyTorch build for this machine's GPU
+#     (tools/setup_env.py --check, machines listed in platforms/machines.json); stops if not
+#
 # Usage (repo root, on branch night/lipsync):
 #   .\night-run.ps1                      # stops at 07:00 tomorrow
 #   .\night-run.ps1 -StopAt "06:30" -Model sonnet
@@ -40,7 +43,7 @@ $ES_CONTINUOUS = [uint32]"0x80000000"; $ES_SYSTEM_REQUIRED = [uint32]"0x00000001
 
 # ---- Use the repo's Python 3.11 venv (CUDA PyTorch) for every python/pip/pytest call ----
 $venv = Join-Path $Repo ".venv"
-if (-not (Test-Path "$venv\Scripts\python.exe")) { throw "Missing $venv. Create it with Python 3.11 first (see CLAUDE.md)." }
+if (-not (Test-Path "$venv\Scripts\python.exe")) { throw "Missing $venv. Create it with: py -3.11 tools\setup_env.py" }
 $env:VIRTUAL_ENV = $venv
 $env:PATH = "$venv\Scripts;$env:PATH"
 
@@ -48,6 +51,18 @@ $env:PATH = "$venv\Scripts;$env:PATH"
 $stopTime = [datetime]::Today.Add([timespan]::Parse($StopAt))
 if ($stopTime -le (Get-Date)) { $stopTime = $stopTime.AddDays(1) }
 Log "Night run started. Stop at $stopTime. Repo: $Repo"
+
+# ---- Which machine is this, and is .venv right for its GPU? (platforms/machines.json) ----
+# A wrong PyTorch build (e.g. cu124 on an RTX 50 GPU) would make every GPU task fail all night.
+$envCheck = & python tools\setup_env.py --check 2>&1 | Out-String
+$envCheckExit = $LASTEXITCODE
+$machineLine = ($envCheck.Trim() -split "`r?`n")[-1]
+Log "Environment: $machineLine"
+if ($envCheckExit -ne 0) {
+    Log "Environment check failed. Fix it with: py -3.11 tools\setup_env.py   Output:`n$envCheck"
+    [Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS) | Out-Null
+    exit 1
+}
 
 # ---- Helpers ----
 function Get-FirstOpenTask {
@@ -98,6 +113,8 @@ Take the first task marked '- [ ]', implement it, then run its Check command.
 Only if the check passes: mark it [x], append results to NIGHT_REPORT.md, and git commit.
 If it fails 3 times, mark it [!] with the reason in NIGHT_REPORT.md and stop.
 Do only one task in this run.
+This machine (from 'python tools/setup_env.py --check'): $machineLine
+Use its VRAM budget, and name its machine id with every number you write to NIGHT_REPORT.md.
 "@
 
 $allowed = "Read,Edit,Write,Glob,Grep,Bash(python:*),Bash(pip:*),Bash(pytest:*),Bash(ffmpeg:*),Bash(ffprobe:*),Bash(nvidia-smi),Bash(git clone:*),Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git log:*)"
