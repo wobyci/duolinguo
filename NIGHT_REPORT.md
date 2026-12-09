@@ -1,3 +1,16 @@
+## Summary
+
+1. **Works offline (RTX 3060 Laptop, 6 GB):** English audio → script match → cloned Korean voice → lip-synced video. All 71 tests pass.
+2. **Watch first:** `out/dub_preview.mp4` and `out/lipsync_preview.mp4`. Nobody has listened or watched with sound, so quality is unjudged.
+3. **Review first:** `out/script_ko.json` is Claude's draft (check prices, product name, shipping and refund promises).
+4. **Voice speed:** ASR RTF 0.197 (`medium`); TTS RTF 0.472 (limit 0.5); stretch 65 ms/line (CPU); script match 69/70 real lines (read through, not scored).
+5. **Video speed:** face track 100.8 fps; blend 461 fps; MuseTalk 11.1 fps; whole pipeline **6.6 fps** (live needs 25).
+6. **Blocked:** T11 only. Published MuseTalk misses 25 fps here; a 4090 was not measured. A smaller VAE gives 51.1 fps but softer: your call.
+7. **Not ready for viewers:** hands over the mouth are smeared, the mouth is soft, and 2 ad-libs play a wrong Korean line.
+8. **Not ready for live:** a line is matched a median 4.5 s after it ends (target 1-2 s); 36 of 92 dubbed lines do not fit the stretch range.
+9. **Licences:** clear MuseTalk (HDTF training data) and CosyVoice ("academic purposes only" note) before commercial use. Also need written consent and a checked AI label.
+10. **Next:** T15 faster script follower, T16 Korean lines that fit the timing, T17 keep the camera picture when the mouth is covered (end of `TASKS.md`).
+
 # Night report
 
 ## T1 Repo skeleton: done (2026-12-08)
@@ -279,6 +292,14 @@
 - This commit also carries the T11 code (`sidecar/lipsync.py`, `tools/setup_musetalk.py`,
   `tools/compare_musetalk_vae.py`, `bench/musetalk_fps.py`, `tests/test_lipsync.py`), which the preview needs.
   T11 stays `[!]`.
+
+## T14 Night summary: done (2026-12-09)
+
+- Added the `## Summary` above and tasks T15-T17 to `TASKS.md`. No code, dependencies or models changed.
+- Check: `NIGHT_REPORT.md` starts with `## Summary`. `pytest -q`: 71 passed. The speed numbers in the summary are
+  copied from the entries above; the benchmarks were not re-run.
+- T15-T17 thresholds are proposals that have not been tried. Change them before the next night run if they do
+  not match what you want. T15 comes first because CLAUDE.md ships the Korean voice before lip sync.
 
 ## Licences
 

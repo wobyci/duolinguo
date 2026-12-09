@@ -152,8 +152,43 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 
 ## Phase D — Wrap-up for the morning
 
-- [ ] **T14 Night summary**
+- [x] **T14 Night summary**
   Rewrite the top of `NIGHT_REPORT.md` as a 10-line summary for Jun: what works, measured fps/RTF per
   stage, what is blocked and why, licence concerns, and the 3 most useful next tasks. Add those 3 as new
   `- [ ]` tasks at the end of this file, each with a Check command.
   Check: `NIGHT_REPORT.md` starts with a section titled `## Summary`
+
+## Phase E — Next steps (added by T14)
+
+- [ ] **T15 Faster script follower for live use**
+  Make `sidecar/script_follower.py` decide each line sooner and reject the two product-related ad-libs that
+  matched by mistake in T5 ("it's really good coffee grinder" → line 4, "deserve it... Okay, thank you so
+  much" → line 55; copy the exact ASR text from `out/follower_real.json`).
+  `bench/follower_latency.py`: feed the words of `out/transcript.json` one at a time in time order, using no
+  later words, and print `median_delay=` and `p90_delay=` (seconds from the end of the line's last word to
+  the decision, ASR time not included), `lines=` (distinct script lines matched) and `false_adlib=` (how
+  many of those two ad-libs still match a line). Add both ad-libs to `tests/test_script_follower.py` as new
+  cases without changing the existing ones.
+  Check: `python bench/follower_latency.py` prints `median_delay` ≤ 2.0, `lines` ≥ 68 and `false_adlib=0`,
+  and `pytest -q tests/test_script_follower.py` passes
+
+- [ ] **T16 Korean lines that fit the English timing**
+  Reword the Korean lines that fall outside the 0.80–1.25 stretch range (same meaning, 해요체, same numbers,
+  prices and product names). Start from `out/script_ko.json`, including any human review edits, and never
+  overwrite it: write `out/script_ko_fit.json` (changed lines keep `needs_review: true`) and the audio to
+  `out/tts_ko_fit/`. Keep the new wording in a committed file under `tools/`.
+  `bench/fit_bench.py`: using the same placement logic as `tools/render_dub_preview.py`, print
+  `placements=`, `out_of_range=` and `late_over_0.5s=` (T9 baseline: 92, 36, 7). `tests/test_script_ko_fit.py`
+  applies the checks of `tests/test_script_ko.py` to the new file.
+  Check: `python bench/fit_bench.py` prints `out_of_range` ≤ 18 and `late_over_0.5s` ≤ 2, and
+  `pytest -q tests/test_script_ko_fit.py` passes
+
+- [ ] **T17 Keep the camera picture when the mouth is covered**
+  Detect frames where a hand or object covers the mouth and use the camera frame there (no flicker at the
+  switch), in `sidecar/occlusion.py`, used by `tools/render_lipsync_preview.py`.
+  First, before writing the detector, label frame ranges of the first 2 min by looking at the frames
+  (`covered` and `clear`, at least 50 frames each, including 0:21–0:23) into `tests/occlusion_labels.json`
+  and commit it unchanged afterwards. Record the licence of any new model; no telemetry (see T10).
+  `tests/test_occlusion.py`: ≥ 95 % of `covered` frames are flagged, ≤ 5 % of `clear` frames are flagged,
+  and the detector averages ≤ 10 ms per frame.
+  Check: `pytest -q tests/test_occlusion.py`
