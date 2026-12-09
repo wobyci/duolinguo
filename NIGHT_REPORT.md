@@ -771,7 +771,7 @@
   and the look of the blend are the same, and the shapes differ only where the two languages' sounds differ. I found
   nothing specific to Mandarin. On the sheet: the mouth opens and closes with the sound (line 1 at 6.4 s: closed in the
   camera, open in the preview), the pasted mouth is a little smoother and lighter than the skin around it (clearest at
-  80.4 s, line 12), the same look as in the Korean sheet. I did not check whether the shapes fit Mandarin tones or sounds
+  80.4 s, line 12); I did not compare this with the Korean sheet by eye, only by the numbers above. I did not check whether the shapes fit Mandarin tones or sounds
   (no one has listened or watched at speed): Jun should watch `out/lipsync_preview_zh.mp4`.
 - Added only `tools/make_lipsync_sheet.py`. No new models or packages. The scratch script `out/probe_t27.py` (the
   comparison above) is not committed. Mainland China's own labelling rules for AI-generated content apply to the Mandarin
