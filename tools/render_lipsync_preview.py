@@ -14,20 +14,68 @@ where a hand covers the mouth (sidecar/occlusion.py); that looks a few frames
 ahead, so generated frames wait in a short queue. Every frame carries an
 "AI-generated" label.
 
-Writes out/lipsync_preview.mp4 with the dubbed audio (out/dub_mix.wav).
+The stages run side by side, each on its own thread (sidecar/stages.py):
 
-Stage times are what this process waits for. Decode and encode run in their own
-ffmpeg processes alongside it, so their figures are time blocked on the pipe,
-not the full cost of the codec. Model load and CUDA graph recording are printed
+    decode -> face_track -+-> musetalk (GPU) --+-> blend (GPU) + label -> encode
+                          +-> occlusion -------+
+
+While the GPU runs MuseTalk on one batch, the CPU decodes and tracks the next
+one and blends and encodes the one before. Decode and encode are ffmpeg
+processes; their threads feed and drain the pipes. MuseTalk and the blend use
+separate CUDA streams, so a blend does not wait for a whole MuseTalk batch, and
+the MuseTalk thread sleeps while the GPU works instead of spinning a CPU core.
+The batch size comes from the machine's VRAM budget (lipsync.render_batch_size:
+16 on laptop-5090, 8 on laptop-3060). Models and settings are those of T20.
+
+MuseTalk skips the frames that are already known to keep the camera picture
+when their batch is put together: ad-libs, and frames the switch has already
+settled to the camera because of a hand. Their generated mouth would not be
+used, so the output is the same. A frame whose switch weight is not settled
+yet is generated anyway; here the occlusion stage runs ahead of the GPU, so
+nearly all are known in time. Live, the newest frames of a batch are not, and
+fewer frames would be skipped.
+
+Why face tracking was slower inside the old loop than on its own (T13: 33.8 ms
+against 8 ms on laptop-3060; T20: 9.8 ms on laptop-5090), measured on
+laptop-5090 with bench/face_track_pauses.py:
+  - The loop did one thing at a time, so the CPU sat idle during each MuseTalk
+    batch (0.6 s) and then tracked the next 16 frames. After such a pause a core
+    runs about 2x slower for at least 0.15 s (fixed busy loop), and tracking took
+    9.4 ms per frame against 7.9 ms back to back (1 thread: 15.5 against 10.2,
+    on the same performance cores, so it is the clock, not the kind of core).
+  - The occlusion model ran between frames, and onnxruntime's worker threads
+    keep spinning on CPU cores after each call: tracking took 9.5 ms (1 thread:
+    18.1, partly moved to efficiency cores). With spinning off, 7.9 ms.
+Here the stages overlap the GPU instead of adding to it, and the occlusion
+model runs with spinning off. OpenCV gets CV_THREADS threads, not one per core:
+YuNet was fastest with 8 on its own, and the other stages need cores too.
+
+Writes out/lipsync_preview.mp4 with the dubbed audio (out/dub_mix.wav), and
+out/lipsync_hands_t20.jpg: camera above, preview below, four frames around 0:22.
+
+covered_frames counts the frames where the switch kept the camera picture whole
+because of a hand (switch weight 0); frames fading into or out of it are counted
+separately as covered_fade_frames. covered_0:21-0:23 is the same count for the
+50 frames from 0:21.00 to 0:23.00.
+
+Stage times are the time each stage's thread spent working, not waiting for the
+stage before or after it. The stages overlap, so the times do not add up to the
+total: the slowest stage sets the pace. Decode and encode are the time blocked
+on the ffmpeg pipes; musetalk is from handing a batch to the GPU to having its
+result on the CPU. gpu_starved is how long MuseTalk waited for crops, including
+the wait for its first batch. Model load and CUDA graph recording are printed
 separately and are not part of the pipeline fps.
+
+psnr_vs_t20 compares the frames at 0:10, 0:30, 1:00 and 1:30 with
+out/lipsync_preview_t20.mp4 (the T20 render, made one stage at a time) and
+prints the lowest of the four; inf means the pixels are identical.
 """
 
 import json
+import math
 import subprocess
 import sys
 import time
-from collections import defaultdict, deque
-from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +91,7 @@ from sidecar import face_track, lipsync, machine, occlusion  # noqa: E402
 from sidecar.blend import Blender  # noqa: E402
 from sidecar.label import LABEL, add_label  # noqa: E402,F401
 from sidecar.script_follower import follow, load_script  # noqa: E402
+from sidecar.stages import Stages  # noqa: E402
 
 VIDEO = ROOT / "samples" / "host_10min.mp4"
 OUT_DIR = ROOT / "out"
@@ -51,24 +100,20 @@ MIX = OUT_DIR / "dub_mix.wav"
 PLACEMENTS = OUT_DIR / "dub_placements.json"
 TRANSCRIPT = OUT_DIR / "transcript.json"
 PREVIEW = OUT_DIR / "lipsync_preview.mp4"
+HANDS_SHEET = OUT_DIR / "lipsync_hands_t20.jpg"
+REFERENCE = OUT_DIR / "lipsync_preview_t20.mp4"
 
 SECONDS = 120
 FPS = 25
 FADE_FRAMES = 3     # into and out of the kept camera picture
-STAGES = ("decode", "face_track", "occlusion", "audio_features", "musetalk", "blend", "encode")
-
-
-class Timer:
-    def __init__(self):
-        self.seconds = defaultdict(float)
-
-    @contextmanager
-    def __call__(self, stage: str, gpu: bool = False):
-        started = time.perf_counter()
-        yield
-        if gpu:
-            torch.cuda.synchronize()
-        self.seconds[stage] += time.perf_counter() - started
+WINDOW = (21 * FPS, 23 * FPS)           # frames 0:21.00 to 0:23.00, end excluded
+SHEET_FRAMES = (530, 545, 560, 570)     # around 0:22: hand away, then over the mouth
+SHEET_TILE = (360, 400)                 # half size, top part of the portrait frame
+CHECK_SECONDS = (10, 30, 60, 90)        # frames compared with the T20 render
+CV_THREADS = 8      # OpenCV threads, shared by the face tracker, the crops and the blend thread
+QUEUE_BATCHES = 2   # batches of frames that may wait between two stages
+STAGES = ("decode", "face_track", "occlusion", "audio_features", "dub_weights",
+          "musetalk", "blend", "encode")
 
 
 def gpu_name() -> str:
@@ -135,11 +180,14 @@ def voice_samples() -> np.ndarray:
     return soxr.resample(samples, rate, lipsync.SAMPLE_RATE).astype(np.float32)
 
 
+def to_bgr_filter() -> str:
+    return "scale=in_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=bgr24"
+
+
 def open_decoder(frames: int) -> subprocess.Popen:
     return subprocess.Popen(
         ["ffmpeg", "-nostdin", "-v", "error", "-i", str(VIDEO), "-map", "0:v:0",
-         "-frames:v", str(frames), "-vf", "scale=in_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,"
-         "format=bgr24", "-f", "rawvideo", "-"],
+         "-frames:v", str(frames), "-vf", to_bgr_filter(), "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE)
 
 
@@ -155,89 +203,225 @@ def open_encoder(width: int, height: int, target: Path) -> subprocess.Popen:
         stdin=subprocess.PIPE)
 
 
+def read_frame(stream, frame: np.ndarray) -> bool:
+    """Fill frame from the pipe; False if the pipe ends first."""
+    view = memoryview(frame).cast("B")
+    got = 0
+    while got < len(view):
+        count = stream.readinto(view[got:])
+        if not count:
+            return False
+        got += count
+    return True
+
+
 def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
-           target: Path, timer: Timer) -> dict:
+           target: Path, stages: Stages) -> dict:
     batch = model.batch_size
     tracker = face_track.FaceTracker()
     blender = Blender()
-    detector = occlusion.OcclusionDetector()
+    detector = occlusion.OcclusionDetector(spinning=False)
     switch = occlusion.CameraSwitch()
-    pending = deque()   # generated, waiting for the switch: (frame, box, mouth, dub weight)
-    camera = deque()    # the switch's weights, for the oldest of those frames
-    frame_bytes = width * height * 3
-    counts = {"frames": 0, "detected": 0, "dubbed": 0, "kept": 0, "covered": 0}
+    blank = np.zeros((lipsync.SIZE, lipsync.SIZE, 3), np.uint8)
+    counts = {"frames": 0, "generated": 0, "detected": 0, "dubbed": 0, "kept": 0, "covered": 0,
+              "covered_kept": 0, "covered_fade": 0, "covered_window": 0}
+    sheet = {}          # frame index -> (camera, preview), for SHEET_FRAMES
+    camera = np.full(wanted, np.nan, np.float32)   # the switch's weight per frame once settled
+    batch_log = []      # (frames generated, seconds) per MuseTalk batch
 
-    with timer("audio_features", gpu=True):
-        audio = model.audio_features(voice_samples(), fps=FPS)[:wanted]
-    if len(audio) != wanted:
-        raise SystemExit(f"audio covers {len(audio)} frames, need {wanted}")
-    weights = dub_weights(wanted)
+    # Between the stages. Frames are passed on, not copied. The pipes into the
+    # occlusion stage and out of it are unbounded, so the two branches cannot
+    # block each other; the bounded ones limit how many frames are in flight.
+    frames = stages.pipe(QUEUE_BATCHES * batch)     # decode -> face_track: (index, frame)
+    to_gpu = stages.pipe(QUEUE_BATCHES * batch)     # face_track -> musetalk: (index, frame, box, crop)
+    to_hands = stages.pipe()                        # face_track -> occlusion: (frame, box)
+    hands = stages.pipe()                           # occlusion -> blend: camera switch weights in order
+    mouths = stages.pipe(QUEUE_BATCHES * batch)     # musetalk -> blend: (index, frame, box, mouth)
 
     decoder = open_decoder(wanted)
     encoder = open_encoder(width, height, target)
 
-    def emit() -> None:
-        """Blend and encode every frame whose camera weight is known."""
-        while pending and camera:
-            frame, box, mouth, dub = pending.popleft()
-            weight = min(dub, camera.popleft())
-            with timer("blend", gpu=True):
-                if box is None or weight == 0:
-                    out = frame
-                    counts["kept"] += 1
-                else:
-                    out = blender.blend(frame, mouth, box)
-                    if weight < 1:
-                        out = cv2.addWeighted(out, weight, frame, 1 - weight, 0)
-                    counts["dubbed"] += 1
-                add_label(out)
-            with timer("encode"):
-                encoder.stdin.write(out.tobytes())
+    def decode():
+        for index in range(wanted):
+            frame = np.empty((height, width, 3), np.uint8)
+            with stages.timer("decode"):
+                if not read_frame(decoder.stdout, frame):
+                    raise RuntimeError(f"the clip ended early, at frame {index}")
+            frames.put((index, frame))
+
+    def track():
+        for _ in range(wanted):
+            index, frame = frames.get()
+            with stages.timer("face_track"):
+                result = tracker.update(frame, index / FPS)
+                crop = blank if result.box is None else face_track.crop_face(frame, result.box)
+            counts["detected"] += result.detected
+            to_hands.put((frame, result.box))
+            to_gpu.put((index, frame, result.box, crop))
+
+    def find_hands():
+        settled_count = 0
+        for _ in range(wanted):
+            frame, box = to_hands.get()
+            with stages.timer("occlusion"):
+                covered = box is not None and detector.covered(frame, box)
+                settled = switch.push(covered)
+            counts["covered"] += covered
+            for weight in settled:
+                camera[settled_count] = weight
+                settled_count += 1
+                hands.put(weight)
+        for weight in switch.flush():
+            camera[settled_count] = weight
+            settled_count += 1
+            hands.put(weight)
+
+    def generate(audio: torch.Tensor, dub: np.ndarray, stream: torch.cuda.Stream):
+        """MuseTalk in batches, skipping frames already known to keep the camera picture."""
+        done = torch.cuda.Event(blocking=True)  # the thread sleeps while the GPU works
+        taken = 0
+        with torch.cuda.stream(stream):
+            while taken < wanted:
+                items, todo = [], []    # all frames in order; the ones that need a mouth
+                while len(todo) < batch and taken < wanted:
+                    index, frame, box, crop = to_gpu.get()
+                    taken += 1
+                    items.append([index, frame, box, None])
+                    # camera[index] is NaN until the switch has settled it, so unknown frames are generated.
+                    if not (box is None or dub[index] == 0 or camera[index] == 0):
+                        todo.append((len(items) - 1, crop))
+                if todo:
+                    rows = torch.tensor([items[position][0] for position, _ in todo], device=audio.device)
+                    started = time.perf_counter()
+                    with stages.timer("musetalk"):
+                        generated = model.generate(np.stack([crop for _, crop in todo]), audio[rows])
+                        done.record(stream)
+                        done.synchronize()
+                        generated = generated.cpu().numpy()
+                    batch_log.append((len(todo), time.perf_counter() - started))
+                    for (position, _), mouth in zip(todo, generated):
+                        items[position][3] = mouth
+                counts["frames"] += len(items)
+                counts["generated"] += len(todo)
+                for item in items:
+                    mouths.put(tuple(item))
+
+    def blend_and_encode(dub: np.ndarray, stream: torch.cuda.Stream):
+        pipe = encoder.stdin
+        with torch.cuda.stream(stream):
+            for expected in range(wanted):
+                index, frame, box, mouth = mouths.get()
+                hand = hands.get()
+                if index != expected:
+                    raise RuntimeError(f"frame {index} arrived in place of {expected}")
+                weight = min(float(dub[index]), hand)
+                if mouth is None and not (box is None or weight == 0):
+                    raise RuntimeError(f"frame {index} was skipped but needs a mouth (weight {weight})")
+                if box is not None and hand == 0:
+                    counts["covered_kept"] += 1
+                    counts["covered_window"] += WINDOW[0] <= index < WINDOW[1]
+                elif box is not None and hand < 1:
+                    counts["covered_fade"] += 1
+                if index in SHEET_FRAMES:
+                    sheet[index] = [frame.copy()]
+                with stages.timer("blend"):
+                    if box is None or weight == 0:
+                        out = frame.copy()
+                        counts["kept"] += 1
+                    else:
+                        out = blender.blend(frame, mouth, box)
+                        if weight < 1:
+                            out = cv2.addWeighted(out, weight, frame, 1 - weight, 0)
+                        counts["dubbed"] += 1
+                    add_label(out)
+                if index in sheet:
+                    sheet[index].append(out.copy())
+                with stages.timer("encode"):
+                    pipe.write(memoryview(out).cast("B"))
+
+    def kill_processes():
+        for process in (decoder, encoder):
+            if process.poll() is None:
+                process.kill()
 
     try:
-        while counts["frames"] < wanted:
-            first = counts["frames"]
-            frames, boxes, crops = [], [], []
-            for index in range(first, min(first + batch, wanted)):
-                with timer("decode"):
-                    data = decoder.stdout.read(frame_bytes)
-                if len(data) != frame_bytes:
-                    raise SystemExit(f"the clip ended early, at frame {index}")
-                with timer("face_track"):
-                    frame = np.frombuffer(data, np.uint8).reshape(height, width, 3).copy()
-                    result = tracker.update(frame, index / FPS)
-                    crop = (np.zeros((lipsync.SIZE, lipsync.SIZE, 3), np.uint8) if result.box is None
-                            else face_track.crop_face(frame, result.box))
-                with timer("occlusion"):
-                    covered = result.box is not None and detector.covered(frame, result.box)
-                    camera.extend(switch.push(covered))
-                counts["detected"] += result.detected
-                counts["covered"] += covered
-                frames.append(frame)
-                boxes.append(result.box)
-                crops.append(crop)
+        stages.start("decode", decode)
+        stages.start("face_track", track)
+        stages.start("occlusion", find_hands)
 
-            with timer("musetalk", gpu=True):
-                generated = model.generate(np.stack(crops), audio[first:first + len(frames)])
+        # Meanwhile on this thread, before MuseTalk and the blend can start:
+        with stages.timer("audio_features"):
+            audio = model.audio_features(voice_samples(), fps=FPS)[:wanted]
+            torch.cuda.synchronize()    # done before other CUDA streams read it (and the blender's tables)
+        if len(audio) != wanted:
+            raise SystemExit(f"audio covers {len(audio)} frames, need {wanted}")
+        with stages.timer("dub_weights"):
+            dub = dub_weights(wanted)
 
-            for offset, (frame, box) in enumerate(zip(frames, boxes)):
-                pending.append((frame, box, generated[offset], float(weights[first + offset])))
-            counts["frames"] += len(frames)
-            emit()
+        stages.start("musetalk", generate, audio, dub, torch.cuda.Stream())
+        stages.start("blend", blend_and_encode, dub, torch.cuda.Stream())
+        stages.join(on_failure=kill_processes)
 
-        camera.extend(switch.flush())
-        emit()
-        with timer("encode"):   # the encoder finishes its queue
+        with stages.timer("encode"):   # the encoder finishes its queue
             encoder.stdin.close()
             if encoder.wait() != 0:
                 raise SystemExit("ffmpeg encoder failed")
         if decoder.wait() != 0:
             raise SystemExit("ffmpeg decoder failed")
     finally:
-        for process in (decoder, encoder):
-            if process.poll() is None:
-                process.kill()
+        stages.stop.set()
+        kill_processes()
+    write_sheet(sheet)
+    counts["gpu_starved_s"] = to_gpu.waited
+    counts["batches"] = batch_log
     return counts
+
+
+def write_sheet(sheet: dict) -> None:
+    """Camera above, preview below, one column per frame of SHEET_FRAMES."""
+    columns = []
+    for index in SHEET_FRAMES:
+        if index not in sheet:
+            continue
+        tiles = []
+        for image in sheet[index]:
+            half = cv2.resize(image, (image.shape[1] // 2, image.shape[0] // 2),
+                              interpolation=cv2.INTER_AREA)
+            tiles.append(half[:SHEET_TILE[1], :SHEET_TILE[0]])
+        columns.append(np.vstack(tiles))
+    if columns:
+        cv2.imwrite(str(HANDS_SHEET), np.hstack(columns), [cv2.IMWRITE_JPEG_QUALITY, 90])
+
+
+def frames_at(path: Path, indices: list[int], width: int, height: int) -> np.ndarray:
+    """The decoded frames with these numbers (counted from 0), as BGR."""
+    pick = "+".join(f"eq(n\\,{index})" for index in indices)
+    out = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:v:0",
+         "-vf", f"select={pick},{to_bgr_filter()}", "-fps_mode", "passthrough",
+         "-frames:v", str(len(indices)), "-f", "rawvideo", "-"],
+        check=True, capture_output=True).stdout
+    if len(out) != len(indices) * height * width * 3:
+        raise RuntimeError(f"{path.name}: got {len(out)} bytes for frames {indices}")
+    return np.frombuffer(out, np.uint8).reshape(len(indices), height, width, 3)
+
+
+def psnr(a: np.ndarray, b: np.ndarray) -> float:
+    mse = np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2)
+    return math.inf if mse == 0 else 10 * math.log10(255 ** 2 / mse)
+
+
+def compare_with_reference(width: int, height: int) -> None:
+    if not REFERENCE.exists():
+        print(f"psnr_vs_t20=n/a ({REFERENCE.relative_to(ROOT)} not found)")
+        return
+    indices = [seconds * FPS for seconds in CHECK_SECONDS]
+    ours = frames_at(PREVIEW, indices, width, height)
+    theirs = frames_at(REFERENCE, indices, width, height)
+    values = [psnr(a, b) for a, b in zip(ours, theirs)]
+    each = ", ".join(f"{seconds // 60}:{seconds % 60:02d} {value:.2f}"
+                     for seconds, value in zip(CHECK_SECONDS, values))
+    print(f"psnr_vs_t20={min(values):.2f} (dB, lowest of {each})")
 
 
 def main() -> int:
@@ -254,19 +438,21 @@ def main() -> int:
     host = machine.detect()
     batch = lipsync.render_batch_size(host.vram_budget_mib)
     print(f"machine={host.id} vram_budget_mib={host.vram_budget_mib}")
+    cv2.setNumThreads(CV_THREADS)
 
     started = time.perf_counter()
     model = lipsync.MuseTalk()
     model.optimise(batch)
     torch.cuda.synchronize()
     load_s = time.perf_counter() - started
-    print(f"model=MuseTalk-1.5 vae=full precision=fp16 batch={batch} load+graphs={load_s:.1f}s")
+    print(f"model=MuseTalk-1.5 vae=full precision=fp16 batch={batch} load+graphs={load_s:.1f}s "
+          f"cv_threads={CV_THREADS} occlusion_threads={occlusion.THREADS} (no spinning)")
 
     # Write beside the target and move it into place, so a failed run leaves no half file behind.
     partial = PREVIEW.with_name(f"{PREVIEW.stem}.partial.mp4")
-    timer = Timer()
+    stages = Stages()
     started = time.perf_counter()
-    counts = render(model, width, height, source, partial, timer)
+    counts = render(model, width, height, source, partial, stages)
     total_s = time.perf_counter() - started
     partial.replace(PREVIEW)
 
@@ -274,15 +460,29 @@ def main() -> int:
     output = decoded_frame_count(PREVIEW)
     print(f"face_detected={counts['detected']}/{frames} dubbed_frames={counts['dubbed']} "
           f"camera_kept={counts['kept']} mouth_covered={counts['covered']}")
+    print(f"covered_frames={counts['covered_kept']} covered_fade_frames={counts['covered_fade']}")
+    print(f"covered_0:21-0:23={counts['covered_window']} (of {WINDOW[1] - WINDOW[0]} frames)")
+    print(f"wrote {HANDS_SHEET} (frames {', '.join(map(str, SHEET_FRAMES))})")
     print(f"vram_peak_torch={torch.cuda.max_memory_reserved() / 2**20:.0f}MiB")
-    print("per-stage ms/frame:")
+    print("per-stage ms/frame (each stage's own thread, working time; the stages overlap):")
     for stage in STAGES:
-        print(f"  {stage:15s}{1000 * timer.seconds[stage] / frames:8.2f}")
-    other = total_s - sum(timer.seconds[stage] for stage in STAGES)
-    print(f"  {'other':15s}{1000 * other / frames:8.2f}")
-    print(f"  {'total':15s}{1000 * total_s / frames:8.2f}")
+        busy = stages.seconds[stage]
+        print(f"  {stage:15s}{1000 * busy / frames:8.2f}   busy {100 * busy / total_s:5.1f} %")
+    print(f"  {'total':15s}{1000 * total_s / frames:8.2f}   (wall clock)")
+    print(f"gpu_starved={counts['gpu_starved_s']:.2f}s (MuseTalk waiting for crops, "
+          f"including the first batch)")
+    generated, batches = counts["generated"], counts["batches"]
+    print(f"musetalk_frames={generated} (skipped {frames - generated} known to keep the camera picture) "
+          f"in {len(batches)} batches, {1000 * stages.seconds['musetalk'] / max(1, generated):.2f} ms "
+          f"per generated frame")
+    if len(batches) > 40:   # the last batch may be part empty, so it is left out
+        def per_frame(part: list) -> float:
+            return 1000 * sum(seconds for _, seconds in part) / sum(count for count, _ in part)
+        print(f"musetalk ms per generated frame: first 20 batches {per_frame(batches[:20]):.2f}, "
+              f"last 20 {per_frame(batches[-21:-1]):.2f}")
     print(f"pipeline_fps={frames / total_s:.1f} ({frames} frames in {total_s:.1f}s)")
     print(f"wrote {PREVIEW}")
+    compare_with_reference(width, height)
     print(f"source_frames={source} output_frames={output}")
     passed = output == source == SECONDS * FPS
     print("PASS" if passed else "FAIL")

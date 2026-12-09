@@ -262,7 +262,7 @@ misses by a small margin, run it again before counting it as a failure.
   T15), `rtf=` (compute time / audio time) and the model name. Must also fit in 6 GB.
   Check: `python bench/live_asr.py` prints `median_delay` ≤ 2.0, `lines` ≥ 65, `false_adlib=0` and `rtf` ≤ 0.5
 
-- [ ] **T22 Whole lip-sync pipeline at live speed on laptop-5090**
+- [x] **T22 Whole lip-sync pipeline at live speed on laptop-5090**
   T13 measured 6.6 fps on `laptop-3060` (face track 33.8 ms in the pipeline against 8 ms on its own; MuseTalk
   86.9 ms). Make `tools/render_lipsync_preview.py` faster without changing models or quality: run decode, face
   track and occlusion on CPU threads while the GPU runs MuseTalk, find why face tracking is slower in the pipeline,

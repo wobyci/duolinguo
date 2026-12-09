@@ -512,3 +512,57 @@
 - Runner note: `logs/console-20261209-b.log` (runner started 11:08) was still waiting for the 14:22 usage reset when the
   runner in `logs/console-20261209-c.log` (started 11:57) launched this run. If both are still running, two runs may
   work on the repo at the same time after 14:22.
+
+## T22 Whole lip-sync pipeline at live speed on laptop-5090: done (2026-12-09)
+
+- **Check passed** (laptop-5090): `python tools/render_lipsync_preview.py` printed **`pipeline_fps=27.1`** (≥ 25),
+  `source_frames=3000 output_frames=3000` and **`psnr_vs_t20=inf`** (≥ 35 dB: the frames at 0:10, 0:30, 1:00 and 1:30
+  are pixel-identical). Same machine before: 14.9 fps (T20). laptop-3060: 6.6 fps (T13).
+- First I saved the T20 render as `out/lipsync_preview_t20.mp4` (byte-identical copy). The new render matches it in
+  **all 3000 frames** (decoded pixels), the audio stream and `out/lipsync_hands_t20.jpg`. The T20 counts are unchanged
+  (`covered_frames=163`, `covered_0:21-0:23=22`, 2814 frames dubbed).
+- Runs (laptop-5090), all 3000/3000 and inf: 25.5 fps (threads only), 27.0 (with the skip below), 27.0 (onnxruntime
+  spinning off), then the check run on the final code, 27.1.
+- **How:** every stage runs on its own thread (new `sidecar/stages.py`: queues, plus a failure in one stage stops the
+  rest). MuseTalk and the blend each have their own CUDA stream. The MuseTalk thread sleeps while the GPU works.
+  Same models and settings as T20: MuseTalk 1.5 published, full VAE, fp16, 256×256, batch 16 (T18's
+  `render_batch_size`). OpenCV runs with 8 threads. The T20 additions that were not committed are in this commit.
+- **MuseTalk is now the only limit** (laptop-5090): busy 98 % of the run; it waited for crops 0.09 s in total (the
+  first batch). Per generated frame 38.4 ms on average, rising from 37.0 (first 20 batches) to 38.5 (last 20) as the
+  GPU warms up.
+- **MuseTalk skips frames whose generated mouth would be thrown away:** frames already known to show the camera
+  picture when their batch is formed (ad-libs, and frames the hand switch has already settled). It skipped 168 of the 186
+  such frames, about 6 % less GPU work, with no change to the output. Without the skip the pipeline ran at 25.5 fps:
+  2 % margin. **Live it would skip fewer:** the switch looks 9 frames ahead, so the newest frames of a batch are not
+  settled yet. A stream with no hands or ad-libs would run at about 25.5 fps here.
+- Per stage (laptop-5090, check run): ms/frame of each thread's working time. These overlap, so they do not add up.
+  decode 4.1, face track 10.8, occlusion 12.9, MuseTalk 36.2 per source frame, blend + label 19.5, encode 0.8; wall
+  clock 36.9 ms per frame. The blend's 19.5 ms (4.4 in T20) is mostly its GPU kernels waiting behind MuseTalk's; it is
+  busy for half the run.
+- **Why face tracking was slower in the pipeline** (laptop-5090, `bench/face_track_pauses.py`, 2 runs of 400 frames,
+  OpenCV 8 threads): 7.9 ms back to back. With a 0.6 s pause every 16 frames (the old wait for MuseTalk) it took
+  9.3-9.4 ms; single-threaded, 15.5-15.6 ms against 10.2-11.3, on the same P-cores. The cause is the CPU clocking down
+  while idle: a fixed busy loop runs 1.8-2.5× slower for at least 0.15 s after a 0.2-0.6 s pause. The occlusion model
+  between frames made it 9.5-9.7 ms, because onnxruntime's worker threads spin on cores after each call. Single-threaded
+  that was 17.9-18.1 ms, partly moved to E-cores. With spinning off it took 7.4-7.9 ms.
+  An earlier probe with OpenCV at 24 threads showed no spinning effect (8.85 vs 8.74 ms), which is why the first draft
+  said spinning was not the cause.
+  laptop-3060's 33.8 ms (T13, before the occlusion stage existed) was not re-measured. The pause effect is the likely
+  cause there too, but that is unverified.
+- `OcclusionDetector(spinning=False)` is new; the default is unchanged, so T17's timing test runs as before. The render
+  uses it (laptop-5090): face tracking 10.6-10.8 ms against 11.0 with spinning, occlusion 12.8-12.9 against 11.4, and fps
+  unchanged. It is kept because those stages are not the limit, and spinning ties up cores that AceStudioML will need.
+- `bench/gpu_contention.py` (laptop-5090, 25 s per phase): MuseTalk ms per frame alone 37.71; beside the blend 37.83;
+  the blend at lower priority 37.68; beside 3 CPU threads of tracking + occlusion 37.84; alone again 37.80. SM clock
+  1821-1838 MHz, 141-146 W. So the other stages barely slow MuseTalk. With every frame generated, the GPU itself caps the
+  pipeline at about 26.5 fps.
+- Not used (laptop-5090, MuseTalk batch 16): `cudnn.benchmark` (37.60 vs 37.48 ms/frame, identical output);
+  channels-last VAE weights (39.4 ms, and the output changes by up to 8 levels).
+- VRAM peak 7824 MiB torch reserved (laptop-5090; budget 20480). The threads keep about 100 frames in RAM (roughly 0.3
+  GB, not measured), not on the GPU.
+- **Not run on laptop-3060.** It uses batch 8 there and should be limited by MuseTalk at about 11 fps (T11), not 6.6.
+- For live: batch 16 waits 0.64 s to fill. MuseTalk slowed by 4 % over these 2 minutes as the GPU warmed; a longer
+  stream was not measured.
+- Added: `sidecar/stages.py`, `tests/test_stages.py` (4 tests, CPU only), `bench/face_track_pauses.py`,
+  `bench/gpu_contention.py`. Changed: `tools/render_lipsync_preview.py`, `sidecar/occlusion.py`. No new packages or
+  models. All 108 tests pass (laptop-5090). No other runner started a run during this one.

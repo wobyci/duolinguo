@@ -69,12 +69,14 @@ def model_path(repo: str, filename: str, revision: str) -> Path:
         return Path(hf_hub_download(**args))
 
 
-def _session(model: tuple):
+def _session(model: tuple, spinning: bool = True):
     import onnxruntime
 
     onnxruntime.disable_telemetry_events()  # the Windows build has them on by default
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = THREADS
+    if not spinning:
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     return onnxruntime.InferenceSession(str(model_path(*model)), options,
                                         providers=["CPUExecutionProvider"])
 
@@ -94,9 +96,12 @@ def _rgb_input(image: np.ndarray) -> np.ndarray:
 
 
 class OcclusionDetector:
-    def __init__(self):
-        self._palm = _session(PALM)
-        self._hand = _session(HAND)
+    def __init__(self, spinning: bool = True):
+        """spinning=False stops onnxruntime's worker threads from busy-waiting between calls.
+        They then hold no CPU cores between frames, which other threads running at the same
+        time need (see tools/render_lipsync_preview.py); a call can take a little longer."""
+        self._palm = _session(PALM, spinning)
+        self._hand = _session(HAND, spinning)
         self._anchors = _anchors()
         y, x = np.mgrid[0:CROP_SIZE, 0:CROP_SIZE] + 0.5
         radius = (np.abs((x - blend.CENTRE_X) / blend.RADIUS_X) ** blend.POWER
