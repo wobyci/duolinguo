@@ -300,7 +300,7 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   Check: `pytest -q` passes, `python bench/fit_bench.py` still prints `placements=90`, `out_of_range=4`,
   `late_over_0.5s=2`, and `python bench/fit_bench.py --lang ko` prints the same
 
-- [ ] **T24 Mandarin script (draft for human review)** `model=opus effort=high`
+- [x] **T24 Mandarin script (draft for human review)** `model=opus effort=high`
   Translate `samples/script_en.txt` into `out/script_zh.json`: `[{line_id, en, zh, needs_review: true}]`. Natural
   spoken Mandarin for a live-selling stream (直播带货 tone: warm and lively, not formal), Simplified characters only.
   Keep "BrewMate" in Latin letters, keep every number as digits, prices in pounds (`39.99英镑`). Keep the wording in

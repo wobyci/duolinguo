@@ -619,3 +619,36 @@
 - **Note for Jun:** viewers in mainland China fall under China's own rules for labelling AI-generated content. Not
   researched or decided here (as the task says); the Mandarin previews will carry the same "AI-generated" label as Korean.
 - Not run on laptop-3060 (nothing in this task depends on VRAM).
+
+## T24 Mandarin script (draft for human review): done on the 2nd check run (2026-12-09)
+
+- **Jun: `out/script_zh.json` needs a Mandarin review before it is used.** It is a draft written by Claude
+  (Simplified characters, warm 直播带货 tone), and every line has `needs_review: true`. No translation model was downloaded.
+- The wording lives in `tools/make_script_zh.py` (committed, since `out/` is git-ignored), like `tools/make_script_ko.py`.
+  It will not overwrite an existing `out/script_zh.json` without `--force`; `--force` discards review edits.
+- **Check passed** (laptop-5090; no GPU used): `pytest -q tests/test_script_zh.py` 7 passed (70 lines, one entry each,
+  Chinese present, every number in `en` in `zh`, every price in pounds as `<number>英镑`, `BrewMate` kept on lines 4 and 42,
+  every Chinese character in GB2312). The first run failed only in the test's own self-check (`test_checks_catch_mistakes`
+  used `英镑` in a sample meant to have no Chinese); that sample was fixed, the checks on the script did not change.
+  T23's `test_zh_script_has_no_digits_left` now runs on the real file and passes (`tests/test_tts_text.py` 46 passed,
+  1 skipped for `script_zh_fit.json`). The test does not judge translation quality.
+- Please look at these in the review:
+  - **Prices** (stay in pounds, digits, no conversion): line 42 原价59.99英镑, 43 只要39.99英镑, 44 直降20英镑 / 便宜了三分之一,
+    66 直播价39.99英镑.
+  - **Promises**: 45 and 65 free travel pouch for the first 100 orders (前100单); 49 包邮 for all orders tonight; 50 3到5个工作日
+    delivery; 51 2年质保; 52 30天内退货, 全额退款; 56 库存有限; 63 spare burrs sold in our store (备用刀盘). All of these must be
+    true for buyers in China before use.
+  - **Changed or interpreted wording** (meaning kept, but check):
+    - 2 "live deals" → 直播间的福利 ("live-room perks"); 69 "next live deal" → 下次直播福利.
+    - 11, 12, 63 "conical burrs" → 锥形刀盘 (common term for grinder burrs); 12 "blade grinders" → 刀片式磨豆机.
+    - 15 espresso → 意式浓缩; 16 French press / cold brew → 法压壶 / 冷萃; 17 pour-over / filter → 手冲 / 滴滤咖啡.
+    - 47 "sage green" → 鼠尾草绿 (literal colour name; match the shop's colour name).
+    - 53, 67 "yellow shopping bag" → 黄色购物袋; on Chinese platforms the button is often called 小黄车. Match the real button.
+    - 59 "brewer" → 冲煮器 (generic); 64 "any app" → 任何应用.
+    - 66 "ends when the stream ends" → 直播一结束就没有了 ("gone once the stream ends").
+    - 67 "to get yours" → 把它带回家吧 ("take it home"), a common live-selling phrase.
+    - 47 "three colours" uses 三种 in characters (the English has no digit there either); 44 "a third" is 三分之一.
+  - `BrewMate` and `USB-C` (line 22) stay in Latin letters; T25 will show how CosyVoice 2 reads them inside Mandarin.
+- Mandarin is likely shorter than English when spoken; line lengths were not compared with the English timing (that is T26).
+- **Note for Jun (repeat from T23):** viewers in mainland China fall under China's own AI-content labelling rules; not
+  researched or decided here.
