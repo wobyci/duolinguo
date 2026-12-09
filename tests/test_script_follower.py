@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from sidecar.script_follower import ScriptFollower, follow, load_script
+from sidecar.script_follower import ScriptFollower, follow, load_script, stream
 
 SEEDS = range(10)
 DROP_RATE = 0.10
@@ -132,3 +132,52 @@ def test_match_single_window(script):
     assert follower.match("cleaning is super easy")["line_id"] == 26
     assert follower.match(ADLIBS[0])["line_id"] is None
     assert follower.match("")["line_id"] is None
+
+
+# The two product-related ad-libs that matched a line on the real recording (T5),
+# as ASR heard them, with the speech around them.
+REAL_ADLIBS = [
+    "it's really good coffee grinder",
+    "deserve it. Jerk. if you're a badger. Okay, thank you so much.",
+]
+REAL_ENDING = ["The coffee is really good,", REAL_ADLIBS[0], "You should have one. You",
+               REAL_ADLIBS[1], "See you."]
+
+
+@pytest.mark.parametrize("adlib", REAL_ADLIBS)
+def test_real_adlib_returns_null(script, adlib):
+    assert ScriptFollower(script).match(adlib)["line_id"] is None
+    words, _ = timed([(None, adlib.split())])
+    assert [r["line_id"] for r in follow(words, script)] == [None]
+    assert {r["line_id"] for _, r in stream(words, script)} == {None}
+
+
+def test_real_adlibs_after_the_last_line(script):
+    words, _ = timed([(70, script[70].split())] + [(None, text.split()) for text in REAL_ENDING])
+    assert [r["line_id"] for r in follow(words, script) if r["line_id"] is not None] == [70]
+    assert [r["line_id"] for _, r in stream(words, script) if r["line_id"] is not None] == [70]
+
+
+def test_live_accuracy(script):
+    """The same synthetic transcripts and limits as above, through the live follower."""
+    lines, adlibs, spoken, reported = [], [], 0, 0
+    for seed in SEEDS:
+        words, spans = synthetic(script, seed)
+        results = [r for _, r in stream(words, script)]
+        for label, start, end in spans:
+            (adlibs if label is None else lines).append(label_of(results, start, end) == label)
+        spoken += sum(label is not None for label, _, _ in spans)
+        reported += sum(r["line_id"] is not None for r in results)
+    print(f"live: line accuracy {sum(lines) / len(lines):.4f}, ad-lib null {sum(adlibs)}/{len(adlibs)}, "
+          f"reported {reported}/{spoken}")
+    assert sum(lines) / len(lines) >= 0.95
+    assert sum(adlibs) / len(adlibs) >= 0.90
+    assert reported <= spoken * 1.02
+
+
+def test_live_decides_a_finished_line_at_once(script):
+    words, spans = timed([(i, script[i].split()) for i in (4, 5, 6)])
+    decisions = stream(words, script)
+    assert [r["line_id"] for _, r in decisions] == [4, 5, 6]
+    for (now, _), (_, _, end) in zip(decisions, spans):
+        assert now <= end

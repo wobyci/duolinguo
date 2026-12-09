@@ -160,7 +160,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 
 ## Phase E — Next steps (added by T14)
 
-- [ ] **T15 Faster script follower for live use**
+- [x] **T15 Faster script follower for live use**
   Make `sidecar/script_follower.py` decide each line sooner and reject the two product-related ad-libs that
   matched by mistake in T5 ("it's really good coffee grinder" → line 4, "deserve it... Okay, thank you so
   much" → line 55; copy the exact ASR text from `out/follower_real.json`).
