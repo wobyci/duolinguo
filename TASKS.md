@@ -48,7 +48,8 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
 2. Take the **first** task marked `- [ ]`. Do only that task in a run.
 3. A task is done only when its **Check** command passes. Then:
    mark it `- [x]`, append a short entry to `NIGHT_REPORT.md` (what you did, numbers from the check,
-   anything surprising), and `git commit` with message `night: T<n> <title>`.
+   anything surprising), and `git commit` with message `night: T<n> <title>`,
+   with no `Co-Authored-By` trailer.
 4. Never edit a Check command, its threshold, or a test just to make it pass.
    If a threshold looks unreachable, mark the task `- [!]`, explain why in `NIGHT_REPORT.md` with the
    measured numbers, and move on to the next task.
@@ -243,13 +244,16 @@ misses by a small margin, run it again before counting it as a failure.
   Check: `python tools/render_dub_preview.py` exits 0 and prints `audio_dir=out/tts_ko_fit`, `out_of_range` ≤ 18,
   `late_over_0.5s` ≤ 2 and `adlib_dubbed=0`
 
-- [!] **T20 Lip-sync preview with the covered-mouth switch** (covered_0:21-0:23=22 on laptop-5090, needs 40; T17's own labels mark 16 of those 50 frames `clear`; see NIGHT_REPORT.md)
-  Re-render `out/lipsync_preview.mp4` with `python tools/render_lipsync_preview.py`, now that it has the T17
-  occlusion switch and T19's dub track. Make it print `covered_frames=` (frames where the camera picture was kept
-  because of a hand or object) and `covered_0:21-0:23=` (of the 50 frames from 0:21.00 to 0:23.00). Save
-  `out/lipsync_hands_t20.jpg` laid out like `out/lipsync_hands.jpg` (camera above, preview below, around 0:22).
-  Check: the script exits 0, prints `source_frames=3000 output_frames=3000`, per-stage timings, and
-  `covered_0:21-0:23` ≥ 40
+- [ ] **T20 Lip-sync preview with the covered-mouth switch** (check changed 2026-12-09 by Jun: the first check
+  asked for 40 covered frames in 0:21–0:23, but T17's own labels mark only 19 of those 50 frames `covered`)
+  Re-render `out/lipsync_preview.mp4` with `python tools/render_lipsync_preview.py` (T17 occlusion switch, T19's
+  dub track, T22's threaded pipeline). It already prints `covered_frames=` and `covered_0:21-0:23=` and saves
+  `out/lipsync_hands_t20.jpg`; keep those. Score the switch against the labels in `tests/occlusion_labels.json`
+  (do not change that file): print `labelled_covered_kept=` (share of frames labelled `covered` that show the
+  camera picture, fully or in a fade) and `labelled_clear_kept=` (share of frames labelled `clear` that show the
+  camera picture fully). Frames in no labelled range are not scored.
+  Check: the script exits 0, prints `source_frames=3000 output_frames=3000`, per-stage timings,
+  `labelled_covered_kept` ≥ 0.95 and `labelled_clear_kept` ≤ 0.05 (the same limits as T17's detector test)
 
 - [x] **T21 Live ASR input for the script follower**
   T15 made the follower decide in time, but assumed each word arrives the moment it is spoken. Add
@@ -271,3 +275,68 @@ misses by a small margin, run it again before counting it as a failure.
   Check: `python tools/render_lipsync_preview.py` prints `pipeline_fps` ≥ 25 and `source_frames=3000
   output_frames=3000`, and frames at 0:10, 0:30, 1:00 and 1:30 differ from `out/lipsync_preview_t20.mp4` by
   PSNR ≥ 35 dB (print `psnr_vs_t20=` with the lowest of the four)
+
+## Phase G — Mandarin Chinese (added 2026-12-09)
+
+Same pipeline, second target language: Mandarin in Simplified Chinese (`zh`), in the broadcaster's cloned voice.
+Jun's decisions: Simplified characters; prices stay in pounds as in the English script (英镑, same numbers, no
+conversion). The Korean outputs and their numbers must not change in any of these tasks: Korean stays the default
+language, and every Korean file name stays as it is. No new models: CosyVoice 2 (already installed) speaks
+Mandarin, and MuseTalk is driven by audio, not language. Viewers in mainland China fall under China's own rules for
+labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research or decide it.
+
+- [ ] **T23 Language setting for the dub pipeline**
+  Make the language a setting (`--lang ko|zh`, default `ko`) in `bench/tts_bench.py`, `tools/check_tts.py`,
+  `bench/fit_bench.py`, `tools/render_dub_preview.py` and `tools/render_lipsync_preview.py`. Paths: `ko` keeps
+  every current name; `zh` uses `out/script_zh.json`, `out/script_zh_fit.json`, `out/tts_zh/`, `out/tts_zh_fit/`,
+  `out/dub_voice_zh.wav`, `out/dub_mix_zh.wav`, `out/dub_placements_zh.json`, `out/dub_preview_zh.mp4` and
+  `out/lipsync_preview_zh.mp4`. Move what is Korean-only in `sidecar/tts.py` (the instruction, `spoken_form`,
+  syllable counting, the speaking-rate limits) behind a per-language interface, and add the Mandarin side:
+  `spoken_form` reads numbers and prices in Chinese (`39.99英镑` → 三十九点九九英镑, `2年` → 两年, `100单` →
+  一百单), and syllables are counted as Chinese characters. Put the Mandarin cases in `tests/test_tts_text.py`
+  as new tests; do not change the existing ones.
+  Check: `pytest -q` passes, `python bench/fit_bench.py` still prints `placements=90`, `out_of_range=4`,
+  `late_over_0.5s=2`, and `python bench/fit_bench.py --lang ko` prints the same
+
+- [ ] **T24 Mandarin script (draft for human review)**
+  Translate `samples/script_en.txt` into `out/script_zh.json`: `[{line_id, en, zh, needs_review: true}]`. Natural
+  spoken Mandarin for a live-selling stream (直播带货 tone: warm and lively, not formal), Simplified characters only.
+  Keep "BrewMate" in Latin letters, keep every number as digits, prices in pounds (`39.99英镑`). Keep the wording in
+  a committed file `tools/make_script_zh.py`, as `tools/make_script_ko.py` does. Note in `NIGHT_REPORT.md` that Jun
+  must review it, listing the lines with prices, promises (shipping, warranty, refund) and anything changed in meaning.
+  `tests/test_script_zh.py`: every English line has exactly one entry; `zh` contains Chinese characters; every number
+  in `en` is in `zh`; every price in pounds in `en` appears as `<number>英镑`; `BrewMate` is kept wherever `en` has it;
+  no Traditional-only characters (every Chinese character encodes in GB2312).
+  Check: `pytest -q tests/test_script_zh.py`
+
+- [ ] **T25 Mandarin TTS with the cloned voice**
+  Generate `out/tts_zh/<line_id>.wav` from `out/script_zh.json` with CosyVoice 2 and the same voice prompt as
+  Korean. Choose the CosyVoice mode (instruct with a Mandarin instruction, or cross-lingual) by trying both on the
+  10 hardest lines. Nobody can listen during the run, so compare Whisper's reading and the speaking rate, and report
+  the numbers for both modes.
+  `tools/check_tts.py --lang zh` transcribes each line with faster-whisper (`zh`) and scores the character error
+  rate against `spoken_form` of the line.
+  Check: `python bench/tts_bench.py --lang zh` prints `failures=0` and RTF ≤ 0.5, and
+  `python tools/check_tts.py --lang zh` prints a mean character error rate ≤ 0.10 with no line over 0.30
+
+- [ ] **T26 Mandarin lines that fit the English timing**
+  Like T16, for Mandarin. First measure with `python bench/fit_bench.py --lang zh` on `out/tts_zh/`. Mandarin is
+  often shorter than English, so expect lines that are too short as well as too long: reword (same meaning, same
+  numbers, prices and product name; fuller phrasing for short lines) into `out/script_zh_fit.json` (changed lines keep
+  `needs_review: true`) and `out/tts_zh_fit/`, never overwriting `out/script_zh.json`. Keep the new wording in
+  `tools/make_script_zh_fit.py`. `tests/test_script_zh_fit.py` applies the checks of `tests/test_script_zh.py` to
+  the new file. Report the T26 starting numbers next to the result.
+  Check: `python bench/fit_bench.py --lang zh` prints `out_of_range` ≤ 18 and `late_over_0.5s` ≤ 2,
+  `pytest -q tests/test_script_zh_fit.py` passes, and `python tools/check_tts.py --lang zh --fit` prints a mean
+  character error rate ≤ 0.10 with no line over 0.30
+
+- [ ] **T27 Mandarin dub and lip-sync previews**
+  `python tools/render_dub_preview.py --lang zh` → `out/dub_preview_zh.mp4` (full clip, `out/tts_zh_fit/`, the same
+  "AI-generated" label), then `python tools/render_lipsync_preview.py --lang zh` → `out/lipsync_preview_zh.mp4`
+  (first 2 min, same covered-mouth switch). Do not re-render or overwrite the Korean previews. Save
+  `out/lipsync_zh_sheet.jpg`: 6 frames where Mandarin is spoken, camera above, preview below. Report pipeline fps
+  next to the Korean T22 number, and anything about the mouth shapes that differs from Korean.
+  Check: `python tools/render_dub_preview.py --lang zh` exits 0 and prints `audio_dir=out/tts_zh_fit`,
+  `adlib_dubbed=0`; `python tools/render_lipsync_preview.py --lang zh` exits 0 and prints
+  `source_frames=3000 output_frames=3000`; the SHA-256 of `out/dub_preview.mp4` and `out/lipsync_preview.mp4` is the
+  same before and after this task
