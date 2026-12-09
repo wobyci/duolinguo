@@ -148,6 +148,31 @@
 - Runs on CPU (an exception to "prefer GPU"): 65 ms per line on average for a +15 % stretch.
 - For T9: a `clamped` result misses the target duration, so T9 has to handle the overlap or gap.
 
+## T9 Offline dub preview (voice only): done (2026-12-09)
+
+- **Jun: please watch `out/dub_preview.mp4`.** Nobody has listened to it; the numbers below do not show whether it
+  sounds right.
+- Added `tools/render_dub_preview.py`. It also writes `out/dub_voice_ko.wav` (Korean voice alone, on the clip's
+  timeline, for T13) and `out/dub_placements.json` (where each line went). No new models; `soxr` was already pinned.
+- Check `python tools/render_dub_preview.py`: passed on the first run, video 598.760 s, audio 598.760 s.
+- 92 lines placed (69 of 70 distinct), 17 unmatched stretches. 465.9 s of Korean voice.
+- **Fit is the main weakness:** 36 of 92 placements are outside the 0.80-1.25 stretch range (21 too long,
+  15 too short). Too short leaves ducked English with no Korean over it. Too long runs on into what follows.
+- So that two Korean lines never overlap, 16 lines start late (7 by more than 0.5 s, worst 1.35 s), which departs
+  from "place at the English start time". Shorter Korean wording for the long lines would fix most of this at the
+  source.
+- Unmatched speech stays at full level, so where a Korean line runs into it (3.3 s in total) both voices are
+  heard. Elsewhere in unmatched speech the audio is unchanged before AAC encoding.
+- **Wrong lines you will hear:** the two false matches noted in T5 are in the preview (line 4 at about 9:44 and
+  line 55 at about 9:49). Line 20 stays in English (not recognised).
+- Short fragments the follower left unmatched ("Bye" for "Hi" at 0:02, "grinder", "and") play in English at full
+  level next to the dub.
+- The Korean voice is levelled to the broadcaster's speech; 17 samples clipped in the mix.
+- The preview has **no "AI-generated" label** (the video stream is copied as is). Add one before showing it to
+  viewers.
+- Offline only: it uses each English line's end time to set the stretch, which a live run does not know when the
+  line starts.
+
 ## Licences
 
 - CosyVoice 2 (`FunAudioLLM/CosyVoice2-0.5B` @ `eec1ae6c`; code `FunAudioLLM/CosyVoice` @ `074ca6dc`):

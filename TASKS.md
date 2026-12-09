@@ -112,7 +112,7 @@ sample clip ─► face track + mouth crop ─► MuseTalk (driven by Korean aud
   pitch (median F0) within 3 % of input; out-of-range target sets the flag.
   Check: `pytest -q tests/test_stretch.py`
 
-- [ ] **T9 Offline dub preview (voice only)**
+- [x] **T9 Offline dub preview (voice only)**
   `tools/render_dub_preview.py`: run follower on `out/transcript.json`, place each matched Korean line at
   the English line's start time, stretched to the English line's duration, duck the original audio to
   -20 dB, mux with the original video into `out/dub_preview.mp4`. Unmatched (ad-lib) parts keep the
