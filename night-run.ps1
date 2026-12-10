@@ -87,6 +87,15 @@ function Get-TaskModel([string]$taskText) {
     return @($m, $e)
 }
 
+# State of every task in TASKS.md by id: 'x' done, '!' failed or stuck, ' ' open
+function Get-TaskStates {
+    $states = @{}
+    foreach ($line in Get-Content "TASKS.md") {
+        if ($line -match '^\s*- \[(x| |!)\].*?\*\*(T\d+)\b') { $states[$Matches[2]] = $Matches[1] }
+    }
+    return $states
+}
+
 function Mark-TaskStuck([string]$taskText) {
     $lines = Get-Content "TASKS.md"
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -124,6 +133,7 @@ function Get-LimitResetTime([string]$text) {
 }
 
 # ---- Main loop ----
+$startStates = Get-TaskStates   # to report what this run changed
 $prompt = @"
 Read TASKS.md and follow its 'Rules for every run' exactly.
 Take the first task marked '- [ ]', implement it, then run its Check command.
@@ -208,7 +218,14 @@ while ((Get-Date) -lt $stopTime) {
 }
 
 [Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS) | Out-Null
-$done   = (Select-String -Path "TASKS.md" -Pattern '^\s*- \[x\]').Count
-$failed = (Select-String -Path "TASKS.md" -Pattern '^\s*- \[!\]').Count
-$open   = (Select-String -Path "TASKS.md" -Pattern '^\s*- \[ \]').Count
-Log "Night run ended. Done: $done  Failed/stuck: $failed  Still open: $open"
+# Summary: what changed in this run first, then the totals in TASKS.md (which include earlier runs)
+$endStates = Get-TaskStates
+$doneNow   = @($endStates.Keys | Where-Object { $endStates[$_] -eq 'x' -and $startStates[$_] -ne 'x' } | Sort-Object { [int]$_.Substring(1) })
+$failedNow = @($endStates.Keys | Where-Object { $endStates[$_] -eq '!' -and $startStates[$_] -ne '!' } | Sort-Object { [int]$_.Substring(1) })
+$failedAll = @($endStates.Keys | Where-Object { $endStates[$_] -eq '!' } | Sort-Object { [int]$_.Substring(1) })
+$openAll   = @($endStates.Keys | Where-Object { $endStates[$_] -eq ' ' } | Sort-Object { [int]$_.Substring(1) })
+$doneAll   = @($endStates.Keys | Where-Object { $endStates[$_] -eq 'x' }).Count
+function Format-Ids($ids) { if ($ids.Count) { " (" + ($ids -join ", ") + ")" } else { "" } }
+Log ("Night run ended. This run: done $($doneNow.Count)$(Format-Ids $doneNow), failed/stuck $($failedNow.Count)$(Format-Ids $failedNow). " +
+     "Still open: $($openAll.Count)$(Format-Ids $openAll). " +
+     "All tasks in TASKS.md: done $doneAll, failed/stuck $($failedAll.Count)$(Format-Ids $failedAll).")
