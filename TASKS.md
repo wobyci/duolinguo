@@ -385,7 +385,7 @@ Keep everything else as it is: models, the covered-mouth switch, the label, the 
   baseline; the render prints `source_frames=3000 output_frames=3000` and `pipeline_fps` ≥ 25 (laptop-5090);
   `pytest -q` passes
 
-- [ ] **T30 Mouth restoration experiment** `model=opus effort=high`
+- [x] **T30 Mouth restoration experiment** `model=opus effort=high`
   Try at least two ways to give the generated mouth more detail on top of T29, for example a fast face-restoration
   or super-resolution model on the mouth crop, or MuseTalk at a larger crop if the model allows it. Because the GPU
   has almost no time left, a candidate may use the smaller VAE (TAESD, `--vae tiny`, already recorded under

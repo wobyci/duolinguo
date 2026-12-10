@@ -25,6 +25,12 @@ pasted mouth looks. The generated crop gets an unsharp mask whose amount grows
 with the enlargement factor (box side / 256): none at 256 px, SHARPEN_PER_X per
 1x of enlargement above that (sharpen_amount).
 
+Detail crop (T30): blend(..., detail=...) pastes from a larger version of the generated crop (any
+square size, e.g. sidecar.restore.MouthSR's 1024x1024 super-resolution, or MuseTalk run at 384).
+The mask, the colour match and the mouth shape still come from the 256 crop; only the pixels that
+are pasted come from the detail crop, and the sharpening amount follows its enlargement
+(box side / detail side, so none when the detail crop is larger than the box).
+
     blender = Blender()
     shaper = MouthShaper()
     shape = shaper.update(seconds, camera_crop, generated_crop, face.landmarks, box)
@@ -175,14 +181,14 @@ def shape_tables(shape: MouthShape) -> tuple[np.ndarray, np.ndarray]:
     return mask, ring
 
 
-def enlargement(side: float) -> float:
-    """How much the 256x256 generated crop is enlarged to fit the face box."""
-    return side / CROP_SIZE
+def enlargement(side: float, size: int = CROP_SIZE) -> float:
+    """How much the generated crop (size x size, 256 unless a detail crop) is enlarged to fit the face box."""
+    return side / size
 
 
-def sharpen_amount(side: float) -> float:
+def sharpen_amount(side: float, size: int = CROP_SIZE) -> float:
     """Unsharp-mask amount for a box of this side: grows with the enlargement factor."""
-    return min(SHARPEN_MAX, SHARPEN_PER_X * max(0.0, enlargement(side) - 1.0))
+    return min(SHARPEN_MAX, SHARPEN_PER_X * max(0.0, enlargement(side, size) - 1.0))
 
 
 class Blender:
@@ -212,7 +218,7 @@ class Blender:
         return F.conv2d(cells, across.transpose(2, 3), padding=(reach, 0), groups=channels)
 
     def _sharpen(self, crop: torch.Tensor, amount: float) -> torch.Tensor:
-        """Unsharp mask of a (1, 3, 256, 256) crop; edges repeated outside."""
+        """Unsharp mask of a (1, 3, S, S) crop (sigma in its own pixels); edges repeated outside."""
         kernel = torch.add(self._delta, self._detail, alpha=amount).expand(3, 1, -1, -1).contiguous()
         reach = kernel.shape[-1] // 2
         return F.conv2d(F.pad(crop, (reach, reach, reach, reach), mode="replicate"), kernel, groups=3)
@@ -279,11 +285,12 @@ class Blender:
         return mask
 
     def _colour_offset(self, camera: torch.Tensor, generated: torch.Tensor,
-                       ring: torch.Tensor, ring_weight: torch.Tensor) -> torch.Tensor:
-        """(1, 3, 256, 256) to add to the generated crop so it matches the camera crop around the mask."""
+                       ring: torch.Tensor, ring_weight: torch.Tensor, size: int = CROP_SIZE) -> torch.Tensor:
+        """(1, 3, size, size) to add to the generated crop so it matches the camera crop around the mask
+        (measured on the 256 crops; size is the side of the crop it is added to)."""
         total = self._smooth(F.avg_pool2d((camera - generated) * ring, CELL))
         offset = total / ring_weight.clamp_min(1e-6)
-        offset = F.interpolate(offset, size=(CROP_SIZE, CROP_SIZE), mode="bilinear",
+        offset = F.interpolate(offset, size=(size, size), mode="bilinear",
                                align_corners=False)
         return offset.clamp(-MAX_OFFSET, MAX_OFFSET)
 
@@ -296,10 +303,13 @@ class Blender:
         return F.grid_sample(patch, torch.stack([gx, gy], dim=-1)[None], mode="bilinear",
                              padding_mode="border", align_corners=False)
 
-    def _paste_fixed(self, patch, crop, box, region, colour_match, amount) -> torch.Tensor:
+    def _paste_fixed(self, patch, crop, box, region, colour_match, amount, detail=None) -> torch.Tensor:
         if colour_match:
             offset = self._colour_offset(self._camera_crop(patch, box, region), crop,
-                                         self._ring, self._ring_weight)
+                                         self._ring, self._ring_weight,
+                                         CROP_SIZE if detail is None else detail.shape[-1])
+        if detail is not None:
+            crop = detail
         if amount > 0:
             crop = self._sharpen(crop, amount)
         if colour_match:
@@ -310,12 +320,15 @@ class Blender:
                                align_corners=False).clamp(0, 255)
         return patch + _alpha(u, v) * (pasted - patch)
 
-    def _paste_shape(self, patch, crop, box, region, colour_match, amount, shape) -> torch.Tensor:
+    def _paste_shape(self, patch, crop, box, region, colour_match, amount, shape, detail=None) -> torch.Tensor:
         tables, ring_weight = self._shape_inputs(shape)
         if colour_match:
             camera = F.grid_sample(patch, self._crop_grid(box, region), mode="bilinear",
                                    padding_mode="border", align_corners=False)
-            offset = self._colour_offset(camera, crop, tables[:, 1:], ring_weight)
+            offset = self._colour_offset(camera, crop, tables[:, 1:], ring_weight,
+                                         CROP_SIZE if detail is None else detail.shape[-1])
+        if detail is not None:
+            crop = detail
         if amount > 0:
             crop = self._sharpen(crop, amount)
         if colour_match:
@@ -328,16 +341,20 @@ class Blender:
     @torch.no_grad()
     def blend(self, frame: np.ndarray | torch.Tensor, generated: np.ndarray | torch.Tensor,
               box: CropBox, colour_match: bool = True, shape: MouthShape | None = None,
-              sharpen: bool = True) -> np.ndarray | torch.Tensor:
+              sharpen: bool = True, detail: np.ndarray | torch.Tensor | None = None) -> np.ndarray | torch.Tensor:
         """A copy of the frame with the masked mouth taken from the generated crop.
 
         shape: the mouth mask (MouthShaper); None uses the fixed lower-face outline.
-        sharpen: unsharp mask by the enlargement factor (sharpen_amount)."""
+        sharpen: unsharp mask by the enlargement factor (sharpen_amount).
+        detail: uint8 BGR (S, S, 3), a larger version of `generated` to paste from (see the module docstring)."""
         if tuple(generated.shape) != (CROP_SIZE, CROP_SIZE, 3):
             raise ValueError(f"generated must be ({CROP_SIZE}, {CROP_SIZE}, 3), "
                              f"got {tuple(generated.shape)}")
-        for name, image in (("frame", frame), ("generated", generated)):
-            if image.dtype not in (np.uint8, torch.uint8):
+        if detail is not None and (len(detail.shape) != 3 or detail.shape[0] != detail.shape[1]
+                                   or detail.shape[2] != 3):
+            raise ValueError(f"detail must be (S, S, 3), got {tuple(detail.shape)}")
+        for name, image in (("frame", frame), ("generated", generated), ("detail", detail)):
+            if image is not None and image.dtype not in (np.uint8, torch.uint8):
                 raise ValueError(f"{name} must be uint8, got {image.dtype}")
         on_cpu = isinstance(frame, np.ndarray)
         out = frame.copy() if on_cpu else frame.clone()
@@ -354,11 +371,20 @@ class Blender:
             generated = torch.from_numpy(np.ascontiguousarray(generated))
         patch = part.permute(2, 0, 1)[None].float()
         crop = generated.to(self.device).permute(2, 0, 1)[None].float()
-        amount = sharpen_amount(box.side) if sharpen else 0.0
+        if detail is not None:
+            if isinstance(detail, np.ndarray):
+                detail = torch.from_numpy(np.ascontiguousarray(detail))
+            detail = detail.to(self.device).permute(2, 0, 1)[None].float()
+            fit = max(CROP_SIZE, math.ceil(box.side))
+            if detail.shape[-1] > fit:  # larger than the box: shrink with antialiasing, not by sampling
+                detail = F.interpolate(detail, size=(fit, fit), mode="bilinear", antialias=True,
+                                       align_corners=False)
+        size = CROP_SIZE if detail is None else detail.shape[-1]
+        amount = sharpen_amount(box.side, size) if sharpen else 0.0
         if shape is None:
-            mixed = self._paste_fixed(patch, crop, box, region, colour_match, amount)
+            mixed = self._paste_fixed(patch, crop, box, region, colour_match, amount, detail)
         else:
-            mixed = self._paste_shape(patch, crop, box, region, colour_match, amount, shape)
+            mixed = self._paste_shape(patch, crop, box, region, colour_match, amount, shape, detail)
         result = mixed.round().to(torch.uint8)[0].permute(1, 2, 0)
 
         if on_cpu:

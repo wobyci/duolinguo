@@ -14,6 +14,10 @@ The steps follow MuseTalk's scripts/inference.py (MIT, Tencent Music), with one
 change: the VAE uses the mean of the latent distribution instead of a random
 sample from it, so the same input always gives the same output.
 
+MuseTalk(size=384) runs on larger crops (any multiple of 64; T30 tried it to get more detail). The
+model was trained at 256, so this is an experiment, not the published setting: at 384 it draws a
+doubled, ghosted mouth and the SyncNet confidence drops from 2.7 to about 1 (T30, NIGHT_REPORT.md).
+
 MuseTalk(vae="tiny") swaps the VAE for TAESD. It is several times faster but
 softer, with a warmer skin tone, and the UNet was not trained with it; compare
 with tools/compare_musetalk_vae.py. The default is the published model.
@@ -69,21 +73,22 @@ RENDER_RESERVE_MIB = 1024
 RENDER_MAX_BATCH = 16
 
 
-def vram_estimate_mib(batch_size: int, vae: str = "full") -> int:
+def vram_estimate_mib(batch_size: int, vae: str = "full", size: int = SIZE) -> int:
+    """Measured at 256; a larger crop (T30's size experiment) scales the per-frame part by its area."""
     base, per_frame = VRAM_MIB[vae]
-    return base + per_frame * batch_size
+    return base + math.ceil(per_frame * (size / SIZE) ** 2) * batch_size
 
 
-def batch_sizes(vram_budget_mib: int, vae: str = "full") -> tuple:
+def batch_sizes(vram_budget_mib: int, vae: str = "full", size: int = SIZE) -> tuple:
     """The batch sizes to try whose estimated peak VRAM fits the budget (at least batch 1)."""
-    fits = tuple(b for b in BATCH_CHOICES[vae] if vram_estimate_mib(b, vae) <= vram_budget_mib)
+    fits = tuple(b for b in BATCH_CHOICES[vae] if vram_estimate_mib(b, vae, size) <= vram_budget_mib)
     return fits or (1,)
 
 
-def render_batch_size(vram_budget_mib: int, vae: str = "full") -> int:
+def render_batch_size(vram_budget_mib: int, vae: str = "full", size: int = SIZE) -> int:
     """The batch for the lip-sync render: the largest that fits beside the other stages, up to RENDER_MAX_BATCH.
     8 on laptop-3060 (6144 MiB), 16 on laptop-5090 (20480 MiB)."""
-    fits = [b for b in batch_sizes(vram_budget_mib - RENDER_RESERVE_MIB, vae) if b <= RENDER_MAX_BATCH]
+    fits = [b for b in batch_sizes(vram_budget_mib - RENDER_RESERVE_MIB, vae, size) if b <= RENDER_MAX_BATCH]
     return max(fits)
 
 
@@ -122,7 +127,8 @@ class _Graph:
 
 
 class MuseTalk:
-    def __init__(self, device: str = "cuda", dtype: torch.dtype = torch.float16, vae: str = "full"):
+    def __init__(self, device: str = "cuda", dtype: torch.dtype = torch.float16, vae: str = "full",
+                 size: int = SIZE):
         from diffusers import AutoencoderKL, UNet2DConditionModel
         from transformers import AutoFeatureExtractor, WhisperModel
 
@@ -131,6 +137,9 @@ class MuseTalk:
             raise FileNotFoundError("MuseTalk weights missing: run python tools/setup_musetalk.py")
         self.device = torch.device(device)
         self.dtype = dtype
+        if size % 64:
+            raise ValueError(f"size must be a multiple of 64 (the UNet halves the latents 3 times), got {size}")
+        self.size = size    # crop side; the model was trained at SIZE (256)
 
         config = json.loads((unet_dir / "musetalk.json").read_text())
         with torch.device("meta"):
@@ -184,10 +193,10 @@ class MuseTalk:
     # -- the three GPU steps ---------------------------------------------------
 
     def _encode(self, images: torch.Tensor) -> torch.Tensor:
-        """uint8 BGR (B, 256, 256, 3) -> UNet input (B, 8, 32, 32)."""
+        """uint8 BGR (B, size, size, 3) -> UNet input (B, 8, size / 8, size / 8)."""
         whole = images.flip(-1).permute(0, 3, 1, 2).to(self.dtype) / 255.0
         masked = whole.clone()
-        masked[:, :, SIZE // 2:] = 0
+        masked[:, :, self.size // 2:] = 0
         pixels = torch.cat([masked, whole]) * 2 - 1
         pixels = pixels.contiguous(memory_format=torch.channels_last)
         if hasattr(self.vae, "quant_conv"):
@@ -204,7 +213,7 @@ class MuseTalk:
                          return_dict=False)[0]
 
     def _decode(self, latents: torch.Tensor) -> torch.Tensor:
-        """(B, 4, 32, 32) -> uint8 BGR (B, 256, 256, 3)."""
+        """(B, 4, size / 8, size / 8) -> uint8 BGR (B, size, size, 3)."""
         if hasattr(self.vae, "post_quant_conv"):
             latents = self.vae.post_quant_conv(latents / self.vae.config.scaling_factor)
             image = self.vae.decoder(latents)
@@ -219,8 +228,8 @@ class MuseTalk:
     def optimise(self, batch_size: int) -> None:
         """Record the steps as CUDA graphs for this batch size. Smaller batches are padded."""
         self.release()
-        images = torch.zeros(batch_size, SIZE, SIZE, 3, dtype=torch.uint8, device=self.device)
-        latents = torch.zeros(batch_size, 8, SIZE // 8, SIZE // 8, dtype=self.dtype, device=self.device)
+        images = torch.zeros(batch_size, self.size, self.size, 3, dtype=torch.uint8, device=self.device)
+        latents = torch.zeros(batch_size, 8, self.size // 8, self.size // 8, dtype=self.dtype, device=self.device)
         audio = torch.zeros(batch_size, 50, 384, dtype=self.dtype, device=self.device)
         steps = [(self._decode, (latents[:, :4],)),     # largest first
                  (self._encode, (images,)),
@@ -248,9 +257,9 @@ class MuseTalk:
 
     @torch.no_grad()
     def generate(self, crops: np.ndarray, audio: torch.Tensor) -> torch.Tensor:
-        """New crops for a batch: crops uint8 BGR (B, 256, 256, 3), audio (B, 50, 384)."""
-        if crops.shape[1:] != (SIZE, SIZE, 3) or crops.dtype != np.uint8:
-            raise ValueError(f"crops must be uint8 (B, {SIZE}, {SIZE}, 3), got {crops.dtype} {crops.shape}")
+        """New crops for a batch: crops uint8 BGR (B, size, size, 3), audio (B, 50, 384)."""
+        if crops.shape[1:] != (self.size, self.size, 3) or crops.dtype != np.uint8:
+            raise ValueError(f"crops must be uint8 (B, {self.size}, {self.size}, 3), got {crops.dtype} {crops.shape}")
         count = len(crops)
         if count != len(audio):
             raise ValueError(f"{count} crops but {len(audio)} audio rows")

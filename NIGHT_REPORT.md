@@ -386,6 +386,12 @@
   `tools/setup_syncnet.py`). **Flag:** no licence is stated for the weights themselves, and the training data (BBC TV
   footage in the original paper) has its own terms. Treat it as not cleared for commercial use: fine for measuring, do
   not ship it. `python_speech_features` 0.6 (its MFCCs): MIT.
+- Real-ESRGAN compact x4 (T30 candidate `sr`/`sr_tiny`; **not adopted**, see T30): weights `realesr-general-x4v3.pth` from the
+  `xinntao/Real-ESRGAN` GitHub release `v0.2.5.0` (SHA-256 `8dc7edb9…`, checked by `tools/setup_restore.py`); the network
+  (SRVGGNetCompact) is rebuilt in `sidecar/restore.py`, no Real-ESRGAN/BasicSR package installed. BSD-3-Clause (code and
+  released models), commercial use allowed with the copyright notice. **Flag (minor):** trained on DF2K/OST and other image sets
+  whose own terms were not checked (DIV2K is published for research), the same situation as YuNet and WIDER Face.
+- No face-restoration model was downloaded in T30 (CodeFormer: non-commercial S-Lab licence; GFPGAN: not tried).
 
 ### T17 Keep the camera picture when the mouth is covered (finished 2026-12-09, after the night run)
 - The night run was stopped while it was re-rendering `out/lipsync_preview.mp4` with the occlusion switch; the code was already written but not committed.
@@ -898,3 +904,59 @@
   and `out/lipsync_preview_zh.mp4`. No new models or packages. This work started in an earlier run that stopped before the
   Mandarin render; this run checked that code, added the tests and sheets, rendered both languages again and ran the whole
   check. Scratch files in `out/t29/` are not committed.
+
+## T30 Mouth restoration experiment: done, nothing adopted (2026-12-10)
+
+- **Check passed** on the first full check run: `python bench/mouth_restore.py` exit 0, a line for 5 candidates plus the
+  T29 reference, `adopted=none` (so no preview was re-rendered and the Korean/Mandarin previews are the T29 files,
+  untouched); `pytest -q`: 177 passed (172 before, plus 5 in `tests/test_restore.py`). All numbers laptop-5090, VRAM budget
+  20480 MiB, Korean, first 2 min, scored by T28's bench (545 frames, 39 near):
+
+  | laptop-5090 | `sharpness_near` | vs T29 | `sharpness_all` | LSE-C | LSE-D | `seam` | `pipeline_fps` | licence (added) | adoptable? |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `t29` (reference, rendered again) | 0.434 | | 0.550 | 2.737 | 10.053 | 0.981 | 27.6 (25.8 in the run before) | MuseTalk MIT (HDTF flag) | |
+  | `sr`: Real-ESRGAN compact x4, full VAE | **0.461** | +6 % | 0.588 | 2.666 | 10.092 | 0.951 | 25.6 (24.0 / 23.9 in earlier runs) | BSD-3-Clause | no: +6 % < +20 %, fps borderline |
+  | `sr_tiny`: the same with TAESD | 0.415 | −5 % | 0.527 | 2.528 | 10.174 | 0.933 | 71.2 | BSD-3 + MIT | no |
+  | `tiny`: TAESD alone (control) | 0.394 | −9 % | 0.502 | 2.597 | 10.169 | 0.962 | 72.6 | MIT | no |
+  | `size384`: MuseTalk on 384 crops, full VAE | 0.417 | −4 % | 0.504 | **1.029** | **11.940** | 0.881 | 12.7 | – | no: lip sync broken, slow |
+  | `size384_tiny`: 384 crops, TAESD | 0.330 | −24 % | 0.459 | **0.905** | **11.770** | 0.922 | 53.6 | MIT | no |
+
+  The rule (TASKS.md): `sharpness_near` ≥ 1.2 × T29 (0.521), LSE-C/LSE-D within 0.3 of T29, `pipeline_fps` ≥ 25, commercial
+  licence. No candidate comes near +20 %. The best is `sr` at +6 %.
+- **The reference is exact:** `out/restore_t29_ko.mp4`, rendered again with the T29 settings, is byte-identical to
+  `out/lipsync_preview.mp4` (SHA-256 `c26d2784…`), and its scores match T29's to the last digit. So the differences in the
+  table come from the candidates. Speed varies between runs by ±2 fps (other load on the laptop): t29 measured 25.8 and
+  27.6, `sr` 24.0 and 25.6.
+- **What I saw** (`out/restore_sheet_ko.jpg`: the 6 largest-face frames, 490–570 px, at 1:1; rows camera, t29, then each
+  candidate):
+  - `sr` gives slightly crisper lip outlines and teeth edges. It brings back **no skin texture, moustache or stubble**:
+    Real-ESRGAN's general model removes noise, so it sharpens edges but cannot add detail that is not in the 256 crop.
+    It costs 2.8 ms/frame on the GPU (batch 16), and with the full VAE that leaves no headroom: 24.0–25.6 fps.
+  - TAESD makes the mouth softer (−9 %) and lowers LSE-C by 0.14. SR on top of TAESD gets back only half of that (−5 %).
+    So the speed TAESD frees up cannot buy a sharper mouth with this SR model.
+  - **MuseTalk at 384 does not work:** it draws a doubled, ghosted mouth (two sets of lips, the upper one at the
+    moustache), and SyncNet confidence falls from 2.7 to about 1. The model was trained only at 256, so larger crops are
+    out of distribution. With the full VAE it is also too slow (78 ms/frame, 12.7 fps, 14.9 GB peak).
+  - The generated lips stay pinker, wider and smoother than the camera's at every setting. The limit is the model's
+    256 px output and its training data, not the pasting.
+- **Why the bar is hard to reach with restoration alone:** since T29, most of the bench's mouth area is already the
+  camera picture (the mask covers a median 38 % of T12's outline). Only the lips and the inner mouth are generated, and a
+  4× SR of a soft 256 crop has little real detail to recover there.
+- **Not tried, and why:** CodeFormer (non-commercial S-Lab licence; worth measuring only to see the ceiling) and GFPGAN
+  (whole-face 512 px restoration, a full face pass per frame; likely too slow next to MuseTalk on this GPU, not measured;
+  it is also known to change how a face looks). A next step that could work: per-broadcaster fine-tuning (Phase 3 on the whiteboard: a MuseTalk adapter
+  trained on Jun's own 256 crops, so the model learns his lip texture and moustache), or a mouth-only SR model trained on
+  his face. Either needs training, not a drop-in model.
+- **Files:** `bench/mouth_restore.py` (renders every candidate with `tools/render_lipsync_preview.py --out`, scores it with
+  `bench/lipsync_quality.py`, applies the adoption rule, writes the sheet; `--only` and `--reuse` for repeat runs; logs per
+  candidate in `out/restore_<name>_ko.render.log` / `.quality.log`), `sidecar/restore.py` (Real-ESRGAN compact rebuilt,
+  on the mouth band rows 112–256 of each crop only; the mouth mask starts at row 140 or lower on both previews),
+  `tools/setup_restore.py` (pinned release file, SHA-256 checked), `tests/test_restore.py`. Changed:
+  `tools/render_lipsync_preview.py` (`--vae`, `--size`, `--restore`, `--out`; restore time measured with CUDA events; the
+  defaults in `DEFAULT_MOUTH` are T29's), `sidecar/blend.py` (`blend(..., detail=)`: paste from a larger crop, mask and colour
+  match still from the 256 crop), `sidecar/lipsync.py` (`MuseTalk(size=)`, and the VRAM estimate and batch sizes scale with
+  the crop area; at 256 every batch size is unchanged: 8 on laptop-3060, 16 on laptop-5090). New model: Real-ESRGAN compact
+  (BSD-3-Clause, see Licences). Not run on laptop-3060 (with `--restore sr` its batch would be 4).
+- This work started in a run that hit the usage limit after 6 minutes (the SR network, the setup script and the render
+  options were written then). This run checked that code, fixed the batch-size and timing handling, and wrote the bench and
+  tests. Scratch files in `out/t30/` are not committed.

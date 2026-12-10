@@ -70,6 +70,12 @@ result on the CPU. gpu_starved is how long MuseTalk waited for crops, including
 the wait for its first batch. Model load and CUDA graph recording are printed
 separately and are not part of the pipeline fps.
 
+Mouth detail (T30, bench/mouth_restore.py tries these): --vae tiny swaps MuseTalk's VAE for TAESD,
+--size 384 runs MuseTalk on larger crops (pasted from at that size), --restore sr super-resolves the
+mouth band of each generated crop with Real-ESRGAN compact (sidecar/restore.py) before it is
+pasted, and --out writes the preview somewhere else (the hands sheet is then not written). The
+defaults are in DEFAULT_MOUTH.
+
 psnr_vs_t20 compares the frames at 0:10, 0:30, 1:00 and 1:30 with
 out/lipsync_preview_t20.mp4 (the T20 render, made one stage at a time) and
 prints the lowest of the four; inf means the pixels are identical. The T20
@@ -92,8 +98,9 @@ import numpy as np  # noqa: E402
 import soundfile  # noqa: E402
 import soxr  # noqa: E402
 import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
 
-from sidecar import face_track, languages, lipsync, machine, occlusion  # noqa: E402
+from sidecar import face_track, languages, lipsync, machine, occlusion, restore  # noqa: E402
 from sidecar.blend import SHARPEN_PER_X, Blender, MouthShaper, masks_path, save_masks  # noqa: E402
 from sidecar.label import LABEL, add_label  # noqa: E402,F401
 from sidecar.script_follower import follow, load_script  # noqa: E402
@@ -123,6 +130,10 @@ CV_THREADS = 8      # OpenCV threads, shared by the face tracker, the crops and 
 QUEUE_BATCHES = 2   # batches of frames that may wait between two stages
 STAGES = ("decode", "face_track", "occlusion", "audio_features", "dub_weights",
           "musetalk", "blend", "encode")
+# How the mouth is made (T30): MuseTalk's VAE, its crop side, and the restoration of the generated crop.
+# T30 adopted none of its candidates, so these stay the T29 settings.
+DEFAULT_MOUTH = {"vae": "full", "size": lipsync.SIZE, "restore": "none"}
+RESTORERS = ("none", "sr")
 
 
 def use_language(code: str) -> None:
@@ -235,14 +246,18 @@ def read_frame(stream, frame: np.ndarray) -> bool:
 
 
 def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
-           target: Path, stages: Stages) -> dict:
+           target: Path, stages: Stages, restorer=None) -> dict:
+    """restorer: None, or a callable from a batch of generated 256 crops on the GPU to larger
+    detail crops (sidecar.restore.MouthSR), which the blend pastes from."""
     batch = model.batch_size
+    size = model.size   # MuseTalk's crop; the mouth mask and the colour match use 256 crops
     tracker = face_track.FaceTracker()
     blender = Blender()
     shaper = MouthShaper()
     detector = occlusion.OcclusionDetector(spinning=False)
     switch = occlusion.CameraSwitch()
     blank = np.zeros((lipsync.SIZE, lipsync.SIZE, 3), np.uint8)
+    big_blank = np.zeros((size, size, 3), np.uint8)
     counts = {"frames": 0, "generated": 0, "detected": 0, "dubbed": 0, "kept": 0, "covered": 0,
               "covered_kept": 0, "covered_fade": 0, "covered_window": 0}
     sheet = {}          # frame index -> (camera, preview), for SHEET_FRAMES
@@ -258,10 +273,10 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     # block each other; the bounded ones limit how many frames are in flight.
     # `marks` are YuNet's landmarks in this frame (None if it found no face and the box is held).
     frames = stages.pipe(QUEUE_BATCHES * batch)     # decode -> face_track: (index, frame)
-    to_gpu = stages.pipe(QUEUE_BATCHES * batch)     # face_track -> musetalk: (index, frame, box, crop, marks)
+    to_gpu = stages.pipe(QUEUE_BATCHES * batch)     # face_track -> musetalk: (index, frame, box, crop, marks, model crop)
     to_hands = stages.pipe()                        # face_track -> occlusion: (frame, box)
     hands = stages.pipe()                           # occlusion -> blend: camera switch weights in order
-    mouths = stages.pipe(QUEUE_BATCHES * batch)     # musetalk -> blend: (index, frame, box, crop, marks, mouth)
+    mouths = stages.pipe(QUEUE_BATCHES * batch)     # musetalk -> blend: (index, frame, box, crop, marks, mouth, detail)
 
     decoder = open_decoder(wanted)
     encoder = open_encoder(width, height, target)
@@ -280,10 +295,14 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
             with stages.timer("face_track"):
                 result = tracker.update(frame, index / FPS)
                 crop = blank if result.box is None else face_track.crop_face(frame, result.box)
+                if size == lipsync.SIZE:
+                    model_crop = crop
+                else:
+                    model_crop = big_blank if result.box is None else face_track.crop_face(frame, result.box, size)
             counts["detected"] += result.detected
             marks = None if result.face is None else result.face.landmarks
             to_hands.put((frame, result.box))
-            to_gpu.put((index, frame, result.box, crop, marks))
+            to_gpu.put((index, frame, result.box, crop, marks, model_crop))
 
     def find_hands():
         settled_count = 0
@@ -305,28 +324,44 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     def generate(audio: torch.Tensor, dub: np.ndarray, stream: torch.cuda.Stream):
         """MuseTalk in batches, skipping frames already known to keep the camera picture."""
         done = torch.cuda.Event(blocking=True)  # the thread sleeps while the GPU works
+        restore_start, restore_end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         taken = 0
         with torch.cuda.stream(stream):
             while taken < wanted:
                 items, todo = [], []    # all frames in order; the ones that need a mouth
                 while len(todo) < batch and taken < wanted:
-                    index, frame, box, crop, marks = to_gpu.get()
+                    index, frame, box, crop, marks, model_crop = to_gpu.get()
                     taken += 1
-                    items.append([index, frame, box, crop, marks, None])
+                    items.append([index, frame, box, crop, marks, None, None])
                     # camera[index] is NaN until the switch has settled it, so unknown frames are generated.
                     if not (box is None or dub[index] == 0 or camera[index] == 0):
-                        todo.append((len(items) - 1, crop))
+                        todo.append((len(items) - 1, model_crop))
                 if todo:
                     rows = torch.tensor([items[position][0] for position, _ in todo], device=audio.device)
                     started = time.perf_counter()
                     with stages.timer("musetalk"):
                         generated = model.generate(np.stack([crop for _, crop in todo]), audio[rows])
+                        details = None
+                        if restorer is not None:    # timed on the GPU: part of the musetalk stage's time
+                            restore_start.record(stream)
+                            details = restorer(generated)
+                            restore_end.record(stream)
+                        elif size != lipsync.SIZE:  # paste from the large crop, shape and colour from 256
+                            details = generated
+                            generated = F.interpolate(generated.permute(0, 3, 1, 2).float(),
+                                                      size=(lipsync.SIZE, lipsync.SIZE), mode="bilinear",
+                                                      antialias=True, align_corners=False)
+                            generated = generated.round().clamp(0, 255).to(torch.uint8).permute(0, 2, 3, 1)
                         done.record(stream)
                         done.synchronize()
+                        if restorer is not None:
+                            stages.seconds["restore"] += restore_start.elapsed_time(restore_end) / 1000
                         generated = generated.cpu().numpy()
                     batch_log.append((len(todo), time.perf_counter() - started))
-                    for (position, _), mouth in zip(todo, generated):
+                    # Detail crops stay on the GPU (the blend reads them there); they are complete here.
+                    for number, ((position, _), mouth) in enumerate(zip(todo, generated)):
                         items[position][5] = mouth
+                        items[position][6] = None if details is None else details[number]
                 counts["frames"] += len(items)
                 counts["generated"] += len(todo)
                 for item in items:
@@ -337,7 +372,7 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
         shape = None    # the last mouth mask: held over a frame where YuNet found no face
         with torch.cuda.stream(stream):
             for expected in range(wanted):
-                index, frame, box, crop, marks, mouth = mouths.get()
+                index, frame, box, crop, marks, mouth, detail = mouths.get()
                 hand = hands.get()
                 if index != expected:
                     raise RuntimeError(f"frame {index} arrived in place of {expected}")
@@ -362,7 +397,7 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                             with stages.timer("mouth_shape"):
                                 shape = shaper.update(index / FPS, crop, mouth, marks, box)
                         boxes[index], shapes[index] = box, shape
-                        out = blender.blend(frame, mouth, box, shape=shape)
+                        out = blender.blend(frame, mouth, box, shape=shape, detail=detail)
                         if weight < 1:
                             out = cv2.addWeighted(out, weight, frame, 1 - weight, 0)
                         counts["dubbed"] += 1
@@ -430,6 +465,8 @@ def score_labels(weights: np.ndarray) -> tuple[float, float]:
 
 def write_sheet(sheet: dict) -> None:
     """Camera above, preview below, one column per frame of SHEET_FRAMES."""
+    if HANDS_SHEET is None:
+        return
     columns = []
     for index in SHEET_FRAMES:
         if index not in sheet:
@@ -481,7 +518,21 @@ def compare_with_reference(width: int, height: int) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     languages.add_argument(parser)
-    use_language(parser.parse_args().lang)
+    parser.add_argument("--vae", choices=("full", "tiny"), default=DEFAULT_MOUTH["vae"],
+                        help="MuseTalk's VAE (default %(default)s)")
+    parser.add_argument("--size", type=int, default=DEFAULT_MOUTH["size"],
+                        help="MuseTalk's crop side, a multiple of 64 (default %(default)s)")
+    parser.add_argument("--restore", choices=RESTORERS, default=DEFAULT_MOUTH["restore"],
+                        help="restoration of the generated crop: sr = Real-ESRGAN compact x4 (default %(default)s)")
+    parser.add_argument("--out", type=Path, help="write the preview here instead (no hands sheet)")
+    args = parser.parse_args()
+    use_language(args.lang)
+    if args.restore == "sr" and args.size != lipsync.SIZE:
+        parser.error("--restore sr needs --size 256")
+    global PREVIEW, HANDS_SHEET
+    if args.out is not None:
+        PREVIEW = args.out if args.out.is_absolute() else ROOT / args.out
+        HANDS_SHEET = None
     missing = [p for p in (VIDEO, VOICE, MIX, PLACEMENTS, TRANSCRIPT) if not p.exists()]
     if missing:
         rerun = "" if LANG is languages.KOREAN else f" --lang {LANG.code}"
@@ -496,23 +547,31 @@ def main() -> int:
 
     # The batch comes from the machine's VRAM budget: 8 on laptop-3060 (6 GB), 16 on laptop-5090.
     host = machine.detect()
-    batch = lipsync.render_batch_size(host.vram_budget_mib)
+    budget = host.vram_budget_mib
+    if args.restore == "sr":    # its outputs and activations, at the largest batch the render uses
+        budget -= restore.VRAM_PER_FRAME_MIB * lipsync.RENDER_MAX_BATCH
+    batch = lipsync.render_batch_size(budget, args.vae, args.size)
     print(f"machine={host.id} vram_budget_mib={host.vram_budget_mib}")
     cv2.setNumThreads(CV_THREADS)
 
     started = time.perf_counter()
-    model = lipsync.MuseTalk()
+    model = lipsync.MuseTalk(vae=args.vae, size=args.size)
     model.optimise(batch)
+    restorer = None
+    if args.restore == "sr":
+        restorer = restore.MouthSR()
+        restorer.optimise(batch)
     torch.cuda.synchronize()
     load_s = time.perf_counter() - started
-    print(f"model=MuseTalk-1.5 vae=full precision=fp16 batch={batch} load+graphs={load_s:.1f}s "
+    print(f"model=MuseTalk-1.5 vae={args.vae} size={args.size} precision=fp16 batch={batch} "
+          f"restore={args.restore if restorer is None else restorer.name} load+graphs={load_s:.1f}s "
           f"cv_threads={CV_THREADS} occlusion_threads={occlusion.THREADS} (no spinning)")
 
     # Write beside the target and move it into place, so a failed run leaves no half file behind.
     partial = PREVIEW.with_name(f"{PREVIEW.stem}.partial.mp4")
     stages = Stages()
     started = time.perf_counter()
-    counts = render(model, width, height, source, partial, stages)
+    counts = render(model, width, height, source, partial, stages, restorer)
     total_s = time.perf_counter() - started
     partial.replace(PREVIEW)
     masks = masks_path(PREVIEW)
@@ -532,10 +591,11 @@ def main() -> int:
     switch_covered, switch_clear = score_labels(counts["switched"])
     print(f"labelled_covered_kept_switch_only={switch_covered:.3f} "
           f"labelled_clear_kept_switch_only={switch_clear:.3f} (the hand switch alone)")
-    print(f"wrote {HANDS_SHEET} (frames {', '.join(map(str, SHEET_FRAMES))})")
+    if HANDS_SHEET is not None:
+        print(f"wrote {HANDS_SHEET} (frames {', '.join(map(str, SHEET_FRAMES))})")
     print(f"vram_peak_torch={torch.cuda.max_memory_reserved() / 2**20:.0f}MiB")
     print("per-stage ms/frame (each stage's own thread, working time; the stages overlap):")
-    for stage in STAGES:
+    for stage in STAGES + (("restore",) if restorer is not None else ()):
         busy = stages.seconds[stage]
         print(f"  {stage:15s}{1000 * busy / frames:8.2f}   busy {100 * busy / total_s:5.1f} %")
     print(f"  {'total':15s}{1000 * total_s / frames:8.2f}   (wall clock)")
