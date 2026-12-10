@@ -20,9 +20,11 @@ that shows the generated mouth and where YuNet finds the mouth corners in the ca
   sharpness_far / _mid / _near / _all   median of (Laplacian variance of the mouth area, preview /
                                         camera), by face size: crop side < 400, 400-460, > 460 px
   seam                                  median of (change across the blend mask's outline, preview /
-                                        camera); 1.0 = no visible edge. The mask is
-                                        sidecar.blend.Blender.alpha for the frame's box: a render
-                                        with another mask needs it here too
+                                        camera); 1.0 = no visible edge. The mask is the one the
+                                        render blended the frame with: the per-frame mouth masks
+                                        in <video stem>_masks.json beside the video (T29 renders
+                                        write it), else the fixed outline of sidecar.blend
+                                        (Blender.alpha for the frame's box, as before T29)
 Lip sync (sidecar/syncnet.py): SyncNet on every frame of each run of at least MIN_RUN consecutive
 generated-mouth frames, against the preview's own audio track (the dub over the ducked English, as
 viewers hear it). LSE-D and LSE-C are the means over the runs weighted by their frames; offset is
@@ -53,7 +55,7 @@ import torch  # noqa: E402
 
 from sidecar import face_track, languages, machine, occlusion  # noqa: E402
 from sidecar import lipsync_quality as quality  # noqa: E402
-from sidecar.blend import Blender  # noqa: E402
+from sidecar.blend import Blender, load_masks, masks_path  # noqa: E402
 from sidecar.syncnet import SAMPLE_RATE, SAMPLES_PER_FRAME, SyncNet, face_crop, smooth_boxes  # noqa: E402
 from tools import render_lipsync_preview as render  # noqa: E402
 
@@ -220,7 +222,22 @@ def main() -> int:
 
     # Pass 2: the preview against the camera picture.
     net = SyncNet()
-    blender = Blender()     # its mask is the one the preview was blended with
+    blender = Blender()
+    masks_file = masks_path(video)  # the masks the preview was blended with, if the render saved them
+    masks = load_masks(masks_file) if masks_file.exists() else None
+    if masks is None:
+        print(f"seam mask: the fixed outline (no {masks_file.name})")
+    else:
+        print(f"seam mask: each frame's mouth mask from {masks_file.name} "
+              f"({sum(m is not None for m in masks)} frames)")
+
+    def blend_mask(index: int) -> tuple[np.ndarray, float]:
+        """(the mask frame `index` was blended with, its box side)."""
+        if masks is not None and index < len(masks) and masks[index] is not None:
+            box, shape = masks[index]
+            return blender.alpha(box, height, width, shape).cpu().numpy(), box.side
+        return blender.alpha(boxes[index], height, width).cpu().numpy(), boxes[index].side
+
     preview_audio, camera_audio = audio_of(args.audio or video), audio_of(CAMERA)
     if args.audio:
         print(f"syncnet audio={args.audio} (not the preview's own track)")
@@ -236,7 +253,7 @@ def main() -> int:
             rows.append({
                 "frame": index, "side": round(box.side, 1), "bin": quality.size_bin(box.side),
                 "sharpness": quality.sharpness(out, cam, area),
-                "seam": quality.seam(out, cam, blender.alpha(box, height, width).cpu().numpy(), box.side),
+                "seam": quality.seam(out, cam, *blend_mask(index)),
                 "mouth_diff": float(np.abs(out[top:bottom, left:right].astype(np.int16)
                                            - cam[top:bottom, left:right]).mean())})
             if index in sheet_frames:
@@ -306,6 +323,7 @@ def main() -> int:
               f"{SHEET_EACH} smallest faces, then {SHEET_EACH} largest)")
     json_path.write_text(json.dumps({
         "video": str(video), "lang": lang.code, "machine": host.id, "values": values,
+        "seam_mask": str(masks_file) if masks is not None else "fixed outline",
         "offset": offset, "camera_offset": camera_offset, "frames": rows,
         "runs": [{"first": f, "end": e, "lse_c": s.lse_c, "lse_d": s.lse_d, "offset": s.offset,
                   "camera_lse_c": c.lse_c, "camera_lse_d": c.lse_d, "camera_offset": c.offset}

@@ -371,7 +371,7 @@ Keep everything else as it is: models, the covered-mouth switch, the label, the 
   all values, the Korean run gives `sharpness_near` < `sharpness_far` (the bench sees the problem), and
   `pytest -q tests/test_lipsync_quality.py` passes
 
-- [ ] **T29 Paste only the moving mouth, and sharpen it by how much it is enlarged** `model=opus effort=xhigh`
+- [x] **T29 Paste only the moving mouth, and sharpen it by how much it is enlarged** `model=opus effort=xhigh`
   First copy `out/lipsync_preview.mp4` to `out/lipsync_preview_before_t29.mp4` and `out/lipsync_preview_zh.mp4` to
   `out/lipsync_preview_zh_before_t29.mp4`, and run T28's bench on them (the baseline). In `sidecar/blend.py`, take
   less from the generated crop: the lips and inner mouth, and as much of the chin and cheeks as the jaw movement

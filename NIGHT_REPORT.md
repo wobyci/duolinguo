@@ -822,3 +822,79 @@
   T27's finding that the two languages differ only in mouth shape.
 - New model: SyncNet (evaluation only), see Licences; **flagged**: no licence is stated for its weights. Scratch scripts
   `out/probe_t28_*.py` and `out/t28_ko_dubvoice.log` are not committed.
+
+## T29 Paste only the moving mouth, and sharpen it by how much it is enlarged: done (2026-12-10)
+
+- **Check passed** (all numbers laptop-5090, VRAM budget 20480 MiB). Baseline: the previews T28 measured, copied first to
+  `out/lipsync_preview_before_t29.mp4` and `out/lipsync_preview_zh_before_t29.mp4` (byte-identical, SHA-256 `dd99a0c2…` and
+  `bdd6318c…`) and scored again with the final bench (the same numbers as T28, to the last digit).
+
+  | laptop-5090 | Korean before | Korean after | Mandarin before | Mandarin after | check |
+  |---|---|---|---|---|---|
+  | `sharpness_far` (< 400 px) | 0.279 | 0.594 | 0.279 | 0.591 | |
+  | `sharpness_mid` (400–460 px) | 0.190 | 0.546 | 0.187 | 0.547 | |
+  | `sharpness_near` (> 460 px) | 0.135 | **0.434** | 0.131 | **0.445** | ≥ 0.30 |
+  | `sharpness_all` | 0.219 | **0.550** | 0.221 | **0.548** | ≥ 0.35 |
+  | sharpness vs face size (correlation) | −0.49 | −0.27 | −0.48 | −0.24 | |
+  | `seam` | 0.933 | **0.981** | 0.933 | **0.977** | ≤ 1.5 |
+  | LSE-C | 2.846 | **2.737** (−0.109) | 2.840 | **2.658** (−0.182) | ≥ before − 0.3 |
+  | LSE-D | 10.047 | **10.053** (+0.006) | 10.320 | **10.314** (−0.006) | ≤ before + 0.3 |
+  | `pipeline_fps` | 27.8 (T20) | **26.9** | 25.9 (T27) | **27.7** | ≥ 25 |
+
+  Both renders print `source_frames=3000 output_frames=3000` and `PASS`; 545 frames scored in each bench run (39 of them
+  near). `pytest -q`: 172 passed (162 before, plus the 10 new tests below). One check run.
+- **The mouth mask** (`sidecar/blend.py`, `MouthShape`, `measure_mouth`, `MouthShaper`): it is fitted to every frame
+  instead of using T12's fixed lower-face outline. The solid part starts around the camera's lips: YuNet's two mouth corners
+  in this frame give the centre, the angle and the mouth width w, and the solid part reaches 0.56 w to each side, 0.18 w up and
+  0.30 w down. It then grows over every blob where the generated crop differs from the camera crop by ≥ 24 levels (after a
+  2 px blur, minus the overall colour shift) **and touches the lips**: an open mouth, teeth, or the jaw in another place. It grows
+  5 px past each blob and at most to 0.85 w / 0.45 w / 0.95 w. Changes that do not touch the lips (the face outline, a hand) are
+  ignored. It fades to 0 over 10 crop px (smoothstep). In time: One-Euro on position, width and angle; the reach grows at
+  once (so the camera's own mouth never shows at the edge) and shrinks by at most 0.04 w per frame (no flicker). It is
+  causal, so it works live. I used the camera's landmarks plus the pixel difference, not landmarks on the generated crop: YuNet on a
+  256 px generated mouth would add a detector run per frame and give no more than the difference does. The colour match is
+  kept: it is compared in a ring at 0.85–1.4 of the new outline. Over every blended frame the mask covers a median **38 %** of
+  the fixed outline's area (p90 48–49 %; max 94 % Korean, 60 % Mandarin, on a wide-open jaw), and its lowest point is at crop y 217 (median; the chin is near 246).
+  The frames with no face hold the last mask. The occlusion detector still looks inside the larger fixed outline, so it is unchanged.
+- **Sharpening by enlargement:** unsharp mask (σ 1 crop px) on the generated crop before it is enlarged, amount
+  1.5 × (side / 256 − 1), capped at 2.5: 0.36 at the smallest face (317 px), 1.84 at 570 px; median 0.90 over the clip.
+  How much each part gives (a scratch probe, 286 frames of the Korean clip through the same NVENC settings; `sharpness_near` /
+  `sharpness_all`): old blend 0.123 / 0.243, new mask without sharpening 0.387 / 0.483, new mask with sharpening 0.437 / 0.541. So
+  most of the gain is skin, stubble and chin from the camera inside the bench's mouth area, and sharpening adds about 0.05.
+- **The rest of the render is unchanged** (both languages): face 3000/3000, 2814 frames dubbed, 186 on the camera picture,
+  `covered_frames=163`, `covered_fade_frames=72`, `covered_0:21-0:23=22`, `labelled_covered_kept=1.000`,
+  `labelled_clear_kept=0.010`, the same label, dub track and batch 16. Korean `psnr_vs_t20=41.52` dB (it was `inf`
+  before T29, because the mouth is now pasted differently, as intended; frames at 0:10 / 0:30 / 1:00 / 1:30: 44.05 / 45.44 / 42.26 / 41.52).
+  The Korean render ran twice on the same code with identical output (the same PSNR numbers). `vram_peak_torch=7844MiB`.
+- **Speed** (laptop-5090): MuseTalk is still the limit (busy 97–98 %). The blend stage is 24.9 ms/frame Korean and 22.9 Mandarin
+  (T22: 19.5, mostly waiting behind MuseTalk on the GPU). Fitting the mask takes 2.96 / 2.65 ms of that (CPU). The two
+  tables are made on the CPU at crop size and resampled with the crop, to keep the number of small GPU steps low. Wall
+  clock 37.2 ms per frame Korean, 36.1 Mandarin: 2.8 and 3.9 ms of headroom under 40 ms. The interrupted earlier run measured
+  Korean at 26.7 fps on the same code, and 27.8 on an earlier draft.
+- **Bench change, so the seam is measured where the patch now ends:** the render writes `out/<preview stem>_masks.json` (each
+  blended frame's box and mask, full precision). `bench/lipsync_quality.py` uses it when it exists, and the fixed outline
+  otherwise, as T28 said it would need. The before videos have no masks file, so their seam is at the fixed outline. That
+  path is unchanged (same numbers as T28). Sharpness and SyncNet code are untouched.
+- **What I saw on the sheets** (`out/lipsync_leanin_ko_t29.jpg`, `out/lipsync_leanin_zh_t29.jpg`, new tool
+  `tools/make_before_after_sheet.py`: 6 largest faces of the scored frames, 490–570 px, 1:1 frame pixels, camera / before /
+  after): the chin stubble, the folds beside the mouth and the jaw line are the camera's again, where before they were a smear.
+  **The lips themselves are still soft** at 1:1 and the moustache just above the upper lip is still smooth generated skin (it
+  is inside the mask). So the patch now looks like a soft mouth on a sharp face, not a soft lower face. T30 is meant to fix this.
+- **Watch for:**
+  - LSE-C went down by 0.11 (Korean) and 0.18 (Mandarin; 0.12 left before the 0.3 limit). One likely reason: the chin and
+    cheeks now come from the camera, and they move with the English speech; the mask only follows the jaw where the
+    generated crop differs by ≥ 24 levels. A wider limit gives better sync and less sharpness; I did not test that trade-off.
+    Nobody has watched the lip timing yet.
+  - The mask settings were tuned by looking at frames from the same first 2 minutes the bench scores. There is no held-out
+    clip, so the numbers may be a little optimistic for other footage or another broadcaster.
+  - Not run on laptop-3060. Nothing depends on the machine (the same batch, no new GPU memory to speak of), but the blend
+    shares the GPU with MuseTalk, so its 6 GB speed is unmeasured.
+- **Files:** changed `sidecar/blend.py`, `tools/render_lipsync_preview.py` (fits the mask per frame from YuNet's landmarks of
+  that frame, writes the masks file, prints `mouth_shape=` and the sharpening setting) and `bench/lipsync_quality.py`. Added
+  `tests/test_mouth_mask.py` (10 tests: nothing changes outside the mask; with an unchanged mouth only the lips are taken, under
+  half the fixed outline; a change touching the lips grows the mask up to its limit and one elsewhere does not; no hard edge;
+  sharpening grows with enlargement and leaves flat areas alone; grows at once and shrinks slowly; the GPU frame gives the same
+  result; the saved masks come back exactly) and `tools/make_before_after_sheet.py`. Re-rendered `out/lipsync_preview.mp4`
+  and `out/lipsync_preview_zh.mp4`. No new models or packages. This work started in an earlier run that stopped before the
+  Mandarin render; this run checked that code, added the tests and sheets, rendered both languages again and ran the whole
+  check. Scratch files in `out/t29/` are not committed.

@@ -94,7 +94,7 @@ import soxr  # noqa: E402
 import torch  # noqa: E402
 
 from sidecar import face_track, languages, lipsync, machine, occlusion  # noqa: E402
-from sidecar.blend import Blender  # noqa: E402
+from sidecar.blend import SHARPEN_PER_X, Blender, MouthShaper, masks_path, save_masks  # noqa: E402
 from sidecar.label import LABEL, add_label  # noqa: E402,F401
 from sidecar.script_follower import follow, load_script  # noqa: E402
 from sidecar.stages import Stages  # noqa: E402
@@ -239,6 +239,7 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     batch = model.batch_size
     tracker = face_track.FaceTracker()
     blender = Blender()
+    shaper = MouthShaper()
     detector = occlusion.OcclusionDetector(spinning=False)
     switch = occlusion.CameraSwitch()
     blank = np.zeros((lipsync.SIZE, lipsync.SIZE, 3), np.uint8)
@@ -249,15 +250,18 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     batch_log = []      # (frames generated, seconds) per MuseTalk batch
     shown = np.ones(wanted, np.float32)     # share of the generated picture in each output frame
     switched = np.ones(wanted, np.float32)  # the same, from the hand switch alone
+    boxes = [None] * wanted                 # the box and mouth mask each blended frame used
+    shapes = [None] * wanted
 
     # Between the stages. Frames are passed on, not copied. The pipes into the
     # occlusion stage and out of it are unbounded, so the two branches cannot
     # block each other; the bounded ones limit how many frames are in flight.
+    # `marks` are YuNet's landmarks in this frame (None if it found no face and the box is held).
     frames = stages.pipe(QUEUE_BATCHES * batch)     # decode -> face_track: (index, frame)
-    to_gpu = stages.pipe(QUEUE_BATCHES * batch)     # face_track -> musetalk: (index, frame, box, crop)
+    to_gpu = stages.pipe(QUEUE_BATCHES * batch)     # face_track -> musetalk: (index, frame, box, crop, marks)
     to_hands = stages.pipe()                        # face_track -> occlusion: (frame, box)
     hands = stages.pipe()                           # occlusion -> blend: camera switch weights in order
-    mouths = stages.pipe(QUEUE_BATCHES * batch)     # musetalk -> blend: (index, frame, box, mouth)
+    mouths = stages.pipe(QUEUE_BATCHES * batch)     # musetalk -> blend: (index, frame, box, crop, marks, mouth)
 
     decoder = open_decoder(wanted)
     encoder = open_encoder(width, height, target)
@@ -277,8 +281,9 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                 result = tracker.update(frame, index / FPS)
                 crop = blank if result.box is None else face_track.crop_face(frame, result.box)
             counts["detected"] += result.detected
+            marks = None if result.face is None else result.face.landmarks
             to_hands.put((frame, result.box))
-            to_gpu.put((index, frame, result.box, crop))
+            to_gpu.put((index, frame, result.box, crop, marks))
 
     def find_hands():
         settled_count = 0
@@ -305,9 +310,9 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
             while taken < wanted:
                 items, todo = [], []    # all frames in order; the ones that need a mouth
                 while len(todo) < batch and taken < wanted:
-                    index, frame, box, crop = to_gpu.get()
+                    index, frame, box, crop, marks = to_gpu.get()
                     taken += 1
-                    items.append([index, frame, box, None])
+                    items.append([index, frame, box, crop, marks, None])
                     # camera[index] is NaN until the switch has settled it, so unknown frames are generated.
                     if not (box is None or dub[index] == 0 or camera[index] == 0):
                         todo.append((len(items) - 1, crop))
@@ -321,7 +326,7 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                         generated = generated.cpu().numpy()
                     batch_log.append((len(todo), time.perf_counter() - started))
                     for (position, _), mouth in zip(todo, generated):
-                        items[position][3] = mouth
+                        items[position][5] = mouth
                 counts["frames"] += len(items)
                 counts["generated"] += len(todo)
                 for item in items:
@@ -329,9 +334,10 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
 
     def blend_and_encode(dub: np.ndarray, stream: torch.cuda.Stream):
         pipe = encoder.stdin
+        shape = None    # the last mouth mask: held over a frame where YuNet found no face
         with torch.cuda.stream(stream):
             for expected in range(wanted):
-                index, frame, box, mouth = mouths.get()
+                index, frame, box, crop, marks, mouth = mouths.get()
                 hand = hands.get()
                 if index != expected:
                     raise RuntimeError(f"frame {index} arrived in place of {expected}")
@@ -352,7 +358,11 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
                         out = frame.copy()
                         counts["kept"] += 1
                     else:
-                        out = blender.blend(frame, mouth, box)
+                        if marks is not None:
+                            with stages.timer("mouth_shape"):
+                                shape = shaper.update(index / FPS, crop, mouth, marks, box)
+                        boxes[index], shapes[index] = box, shape
+                        out = blender.blend(frame, mouth, box, shape=shape)
                         if weight < 1:
                             out = cv2.addWeighted(out, weight, frame, 1 - weight, 0)
                         counts["dubbed"] += 1
@@ -399,6 +409,8 @@ def render(model: lipsync.MuseTalk, width: int, height: int, wanted: int,
     counts["batches"] = batch_log
     counts["shown"] = shown
     counts["switched"] = switched
+    counts["boxes"] = boxes
+    counts["shapes"] = shapes
     return counts
 
 
@@ -503,6 +515,10 @@ def main() -> int:
     counts = render(model, width, height, source, partial, stages)
     total_s = time.perf_counter() - started
     partial.replace(PREVIEW)
+    masks = masks_path(PREVIEW)
+    partial_masks = masks.with_name(f"{masks.stem}.partial.json")
+    save_masks(partial_masks, counts["boxes"], counts["shapes"])
+    partial_masks.replace(masks)
 
     frames = counts["frames"]
     output = decoded_frame_count(PREVIEW)
@@ -523,6 +539,10 @@ def main() -> int:
         busy = stages.seconds[stage]
         print(f"  {stage:15s}{1000 * busy / frames:8.2f}   busy {100 * busy / total_s:5.1f} %")
     print(f"  {'total':15s}{1000 * total_s / frames:8.2f}   (wall clock)")
+    dubbed = max(1, counts["dubbed"])
+    print(f"mouth_shape={1000 * stages.seconds['mouth_shape'] / dubbed:.2f} ms per blended frame (part of blend: "
+          f"fitting the mouth mask, CPU); sharpening by enlargement: amount {SHARPEN_PER_X} per 1x above 1x")
+    print(f"wrote {masks} (the mouth mask of each blended frame, for bench/lipsync_quality.py)")
     print(f"gpu_starved={counts['gpu_starved_s']:.2f}s (MuseTalk waiting for crops, "
           f"including the first batch)")
     generated, batches = counts["generated"], counts["batches"]
