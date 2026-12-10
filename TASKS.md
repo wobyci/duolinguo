@@ -400,3 +400,48 @@ Keep everything else as it is: models, the covered-mouth switch, the label, the 
   Check: `python bench/mouth_restore.py` exits 0 and prints a line for at least 2 candidates and an `adopted=` line;
   if a candidate was adopted, `python bench/lipsync_quality.py` and `--lang zh` on the new previews meet that
   candidate's numbers, and `pytest -q` passes
+
+## Phase I — Other lip-sync models, compared with sync-3 (added 2026-12-10)
+
+Jun ran two 15 s clips through Sync's commercial sync-3 (cloud, offline only). Compared on the same frames
+(0:34–0:49, frames 850–1224) with the same dub audio, sync-3 looks far more real than MuseTalk T29 and scores
+LSE-C 4.80 / 4.09 (Korean / Mandarin) against MuseTalk's 2.72 / 2.44 (camera with English audio: 5.40). Our sharpness
+score rated MuseTalk higher, so it does not measure realism: use LSE-C/LSE-D and the sheets, and never adopt a model
+on sharpness alone. NVIDIA LipSync access was refused, so these tasks try open models that run locally.
+Test inputs (git-ignored, do not change): `out/sync3_inputs/` holds three 15 s clips cut from `samples/host_10min.mp4`
+(H.264, 720×1280, 25 fps, no audio: `*_video.mp4`) with the dub voice only (`*_audio.wav`): `1_ko_lean_0m34s` (frames
+850–1224, Korean), `2_zh_lean_0m34s` (same frames, Mandarin), `3_ko_hand_0m15s` (frames 375–749, Korean, hand over the
+mouth at 0:21–0:23). sync-3 outputs: `out/sync3_outputs/translate-dub-01.mp4` (clip 1), `translate-dub-02.mp4` (clip 2);
+clip 3 may be added later as `translate-dub-03.mp4`. These tasks do not change the MuseTalk pipeline or its previews.
+
+- [ ] **T31 ComplexSync on the three test clips, with a clip comparison bench** `model=opus effort=high`
+  First add `bench/compare_clips.py`: for one clip, score every method's 375-frame output against the camera frames on
+  the same frames: LSE-C, LSE-D and offset with the clip's dub audio (T28's SyncNet code), the same for the camera
+  frames (lips that do not match the audio), mouth sharpness by face size (T28), and how much the upper face and
+  the rest of the frame change. Methods: MuseTalk T29 (the matching frames of `out/lipsync_preview.mp4` /
+  `out/lipsync_preview_zh.mp4`; for clip 3 the Korean one), sync-3 where its file exists, plus any
+  `out/compare/<method>/<clip>.mp4`. Check frame alignment first (best offset of the upper frame must be 0, else
+  stop). Print one row per method and save `out/compare/sheet_<clip>.jpg`: camera, then each method, on the 4
+  largest-face frames and the 2 frames where the method changes the mouth most. `tests/test_compare_clips.py` with
+  synthetic clips (no GPU). Then install ComplexSync (https://github.com/Playmate111/ComplexSync, pinned commit;
+  weights `stage1.pt` and `stage3.pt` from ModelScope `alkdjfklaj/ComplexSync`, pinned; its own dependencies in
+  `requirements.txt` if needed, through `tools/setup_env.py`; code under `third_party/`, weights under `models/`).
+  Record every licence; the weights licence is not stated on the repo: flag it. Run the 1-step model (`stage3`, the
+  real-time one) on all three clips into `out/compare/complexsync_1step/`, and the 12-step model (`stage1`) into
+  `out/compare/complexsync_12step/`. Measure fps (frames per second of generation, model load excluded, warm),
+  VRAM peak and time to first frame on laptop-5090. Report anything it needs that does not fit live use (whole-clip
+  passes, non-causal smoothing, face parsing on CPU) and how it handles the hand in clip 3.
+  Check: `python bench/compare_clips.py --clip 1_ko_lean_0m34s`, `--clip 2_zh_lean_0m34s` and `--clip 3_ko_hand_0m15s`
+  each exit 0 and print rows for MuseTalk T29 and both ComplexSync models (and sync-3 for clips 1 and 2) with
+  LSE-C and LSE-D; each ComplexSync output has 375 frames; `pytest -q` passes
+
+- [ ] **T32 LatentSync 1.6 on the three test clips (offline quality reference)** `model=opus effort=high`
+  Install LatentSync 1.6 (https://github.com/bytedance/LatentSync, pinned commit; weights pinned on Hugging Face;
+  record the code and weights licences, flagging anything non-commercial). It is a diffusion model (about 6 fps on a
+  4090-class GPU), so it is not for live use: it shows where the best open model stands between MuseTalk and sync-3.
+  Run it on the three clips into `out/compare/latentsync16/<clip>.mp4` (375 frames each) with its default settings,
+  and once more on clip 1 with more inference steps if the default is fewer than 20. Measure fps and VRAM peak on
+  laptop-5090 (stay under the 20480 MiB budget; say if it needs more). 
+  Check: `python bench/compare_clips.py` for all three clips exits 0 and prints a `latentsync16` row with LSE-C and
+  LSE-D next to the T31 rows; each output has 375 frames; `pytest -q` passes. In `NIGHT_REPORT.md`, end with one table
+  across all clips and methods (LSE-C, LSE-D, offset, fps on laptop-5090, live-capable yes/no, licence).
