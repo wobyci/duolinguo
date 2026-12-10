@@ -342,3 +342,61 @@ labelling AI-generated content: note this in `NIGHT_REPORT.md`, do not research 
   `adlib_dubbed=0`; `python tools/render_lipsync_preview.py --lang zh` exits 0 and prints
   `source_frames=3000 output_frames=3000`; the SHA-256 of `out/dub_preview.mp4` and `out/lipsync_preview.mp4` is the
   same before and after this task
+
+## Phase H — Sharper mouth when the broadcaster leans in (added 2026-12-10)
+
+Jun watched the previews: the voices are fine, but the mouth is blurry and smeared when the broadcaster leans
+towards the camera. Measured on the Korean preview, first 2 min, generated frames only (mouth sharpness = Laplacian
+variance of the mouth area in the preview divided by the same area in the camera picture): 0.29 for faces 316–400 px
+across, 0.21 for 400–427 px, 0.15 for 427–585 px (correlation with face size −0.41). Cause: MuseTalk always
+generates at 256×256, and the crop is up to 678 px in the frame, so the generated mouth is enlarged up to 2.65×.
+Tracking is not the cause (crop size within 1 % of the face at the median, about 1 frame behind). The generated
+mouth also loses stubble and skin detail at every size (T11). Lip timing has not been judged yet.
+Keep everything else as it is: models, the covered-mouth switch, the label, the dub tracks, the 25 fps target.
+
+- [ ] **T28 Lip-sync quality bench** `model=opus effort=high`
+  `bench/lipsync_quality.py --lang ko|zh` (default `ko`) compares a lip-sync preview (`--video`, default the
+  language's `out/lipsync_preview*.mp4`) with `samples/host_10min.mp4` over the first 2 min. Score every 5th frame
+  where the generated mouth is shown (skip frames on the camera picture). Mouth area: from the YuNet mouth corners,
+  1.8× the corner distance wide and 1.3× high, centred on the mouth. Print `sharpness_far=`, `sharpness_mid=`,
+  `sharpness_near=` (fixed face-size bins: crop side < 400 px, 400–460 px, > 460 px) and `sharpness_all=` (medians of
+  the ratio above), `frames_scored=`, and a lip-sync score: LSE-C and LSE-D from SyncNet (the usual evaluation
+  model; record its licence; an evaluation tool may be used even if its licence is not commercial, but flag it).
+  Also print `seam=`: how visible the edge of the pasted patch is (mean gradient jump across the mask outline
+  compared with the same ring in the camera picture; 1.0 = no visible edge). Save `out/lipsync_quality_<lang>.jpg`:
+  the 3 smallest-face and 3 largest-face scored frames, camera above, preview below.
+  `tests/test_lipsync_quality.py`: a blurred copy of camera frames scores lower than the frames themselves, and
+  the camera picture scored against itself gives 1.0.
+  Check: `python bench/lipsync_quality.py` and `python bench/lipsync_quality.py --lang zh` both exit 0 and print
+  all values, the Korean run gives `sharpness_near` < `sharpness_far` (the bench sees the problem), and
+  `pytest -q tests/test_lipsync_quality.py` passes
+
+- [ ] **T29 Paste only the moving mouth, and sharpen it by how much it is enlarged** `model=opus effort=xhigh`
+  First copy `out/lipsync_preview.mp4` to `out/lipsync_preview_before_t29.mp4` and `out/lipsync_preview_zh.mp4` to
+  `out/lipsync_preview_zh_before_t29.mp4`, and run T28's bench on them (the baseline). In `sidecar/blend.py`, take
+  less from the generated crop: the lips and inner mouth, and as much of the chin and cheeks as the jaw movement
+  needs, so that skin, stubble and the chin come from the camera picture. Use per-frame landmarks (the camera's
+  and, if useful, the generated crop's) rather than a fixed outline, and keep the colour match. Then sharpen the
+  generated part by an amount that grows with the enlargement factor (crop side / 256). Render both languages with
+  `tools/render_lipsync_preview.py` (`--lang ko` and `--lang zh`); the other outputs of the render stay the same.
+  Report the baseline and new bench numbers side by side, and save before/after sheets for leaning-in frames.
+  Check, for both `ko` and `zh`: `python bench/lipsync_quality.py` on the new preview prints `sharpness_near` ≥ 0.30
+  and `sharpness_all` ≥ 0.35, `seam` ≤ 1.5, LSE-C no more than 0.3 below and LSE-D no more than 0.3 above the
+  baseline; the render prints `source_frames=3000 output_frames=3000` and `pipeline_fps` ≥ 25 (laptop-5090);
+  `pytest -q` passes
+
+- [ ] **T30 Mouth restoration experiment** `model=opus effort=high`
+  Try at least two ways to give the generated mouth more detail on top of T29, for example a fast face-restoration
+  or super-resolution model on the mouth crop, or MuseTalk at a larger crop if the model allows it. Because the GPU
+  has almost no time left, a candidate may use the smaller VAE (TAESD, `--vae tiny`, already recorded under
+  Licences) to make room; say so in the results. Only models whose licence allows commercial use may be adopted
+  (CodeFormer, for example, is non-commercial: it can be measured, not adopted); record every licence.
+  `bench/mouth_restore.py` renders the first 2 min per candidate to `out/restore_<name>_ko.mp4` and prints one line
+  per candidate: `name=`, `sharpness_near=`, `sharpness_all=`, LSE-C, LSE-D, `seam=`, `pipeline_fps=`, `licence=`;
+  then `adopted=<name>` or `adopted=none`. Adopt a candidate only if it raises `sharpness_near` by ≥ 20 % over T29,
+  keeps LSE-C/LSE-D within 0.3 of T29 and `pipeline_fps` ≥ 25 on laptop-5090; then make it the default in
+  `tools/render_lipsync_preview.py` and re-render both languages. Save a sheet comparing T29 and every candidate on
+  the same leaning-in frames.
+  Check: `python bench/mouth_restore.py` exits 0 and prints a line for at least 2 candidates and an `adopted=` line;
+  if a candidate was adopted, `python bench/lipsync_quality.py` and `--lang zh` on the new previews meet that
+  candidate's numbers, and `pytest -q` passes
