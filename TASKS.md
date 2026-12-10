@@ -354,7 +354,7 @@ Tracking is not the cause (crop size within 1 % of the face at the median, about
 mouth also loses stubble and skin detail at every size (T11). Lip timing has not been judged yet.
 Keep everything else as it is: models, the covered-mouth switch, the label, the dub tracks, the 25 fps target.
 
-- [ ] **T28 Lip-sync quality bench** `model=opus effort=high`
+- [x] **T28 Lip-sync quality bench** `model=opus effort=high`
   `bench/lipsync_quality.py --lang ko|zh` (default `ko`) compares a lip-sync preview (`--video`, default the
   language's `out/lipsync_preview*.mp4`) with `samples/host_10min.mp4` over the first 2 min. Score every 5th frame
   where the generated mouth is shown (skip frames on the camera picture). Mouth area: from the YuNet mouth corners,

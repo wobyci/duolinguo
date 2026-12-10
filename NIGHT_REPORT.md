@@ -381,6 +381,11 @@
   commercial use allowed.
 - Silero VAD, from the `silero-vad` 6.3 package (`silero_vad.jit`, copied to `models/`): MIT, commercial use
   allowed (keep the copyright notice).
+- SyncNet (T28, **evaluation only**, not part of the broadcast pipeline): code `joonson/syncnet_python` @ `907c0b57`, MIT
+  (Joon Son Chung); weights `syncnet_v2.model` from the VGG Oxford site (no version tag; SHA-256 `961e8696…`, checked by
+  `tools/setup_syncnet.py`). **Flag:** no licence is stated for the weights themselves, and the training data (BBC TV
+  footage in the original paper) has its own terms. Treat it as not cleared for commercial use: fine for measuring, do
+  not ship it. `python_speech_features` 0.6 (its MFCCs): MIT.
 
 ### T17 Keep the camera picture when the mouth is covered (finished 2026-12-09, after the night run)
 - The night run was stopped while it was re-rendering `out/lipsync_preview.mp4` with the occlusion switch; the code was already written but not committed.
@@ -776,3 +781,44 @@
 - Added only `tools/make_lipsync_sheet.py`. No new models or packages. The scratch script `out/probe_t27.py` (the
   comparison above) is not committed. Mainland China's own labelling rules for AI-generated content apply to the Mandarin
   stream; not researched or decided here (see Phase G).
+
+## T28 Lip-sync quality bench: done (2026-12-10)
+
+- **Check passed on the first full check run.** All numbers measured on laptop-5090 (VRAM budget 20480 MiB):
+  - `python bench/lipsync_quality.py` (Korean, `out/lipsync_preview.mp4`) exit 0: `frames_scored=545` (far 180, mid 326,
+    near 39; crop side 317–570 px), `sharpness_far=0.279`, `sharpness_mid=0.190`, `sharpness_near=0.135`,
+    `sharpness_all=0.219`, `seam=0.933`, `LSE-C=2.846`, `LSE-D=10.047` (offset −1 frame). `sharpness_near` < `sharpness_far`:
+    the bench sees the problem. Sharpness against face size: correlation −0.49 (Jun's measurement: −0.41, and 0.29 / 0.21 / 0.15
+    in slightly different bins). 108 s.
+  - `python bench/lipsync_quality.py --lang zh` exit 0: `frames_scored=545`, `sharpness_far=0.279`, `sharpness_mid=0.187`,
+    `sharpness_near=0.131`, `sharpness_all=0.221`, `seam=0.933`, `LSE-C=2.840`, `LSE-D=10.320` (offset −1). 109 s.
+  - `pytest -q tests/test_lipsync_quality.py`: 6 passed. The whole suite: 162 passed.
+- **What is new:** `bench/lipsync_quality.py`, `sidecar/lipsync_quality.py` (sharpness and seam), `sidecar/syncnet.py`
+  (SyncNet network and the LSE scoring rebuilt from `syncnet_python`; that repo is not imported), `tools/setup_syncnet.py`
+  (pinned source to `third_party/`, weights to `models/syncnet/`), `tests/test_lipsync_quality.py`, and
+  `python_speech_features==0.6` in `requirements.txt` (installed with `tools/setup_env.py`, `env=OK`). Outputs:
+  `out/lipsync_quality_ko.jpg` / `_zh.jpg` (3 smallest and 3 largest faces, camera above, preview below; I looked at
+  them: the near-face mouths are clearly smeared, sharpness 0.08–0.11) and `out/lipsync_quality_<lang>.json` (every
+  scored frame, every SyncNet run) for T29 to compare against.
+- **Which frames count:** the bench makes the render's decision again from the camera picture (face box, dub weights,
+  covered-mouth switch): 2730 frames fully generated, 84 fading, 186 on the camera picture, the same counts as the
+  render printed in T27. As a check, the median difference preview-to-camera in the mouth area is 8.86 in the scored frames
+  and 1.09 in frames it says kept the camera picture (re-encoding only), so the decision matches the video.
+- **SyncNet scores are low, and need care in reading.** The preview's lip sync scores LSE-C 2.85 / LSE-D 10.05 (Korean) and
+  2.84 / 10.32 (Mandarin). The same frames of the camera picture with the English audio score 5.40 / 7.91 (offset +2 frames),
+  so the scoring works and real speech scores about twice as confident. Against the dub voice alone instead of the mix with
+  the ducked English (`--audio out/dub_voice_ko.wav`): 2.87 / 9.74, about the same, so the ducked English is not the cause.
+  Published MuseTalk numbers are higher, but on English test sets: SyncNet was trained on English, and I cannot tell from
+  these numbers how much is Korean/Mandarin against English, and how much is weak mouth movement. Use them to compare
+  renders (T29: within 0.3 of this baseline), not as an absolute judgement. Lip timing still needs a person watching.
+- **Seam measure, and what 1.0 means here.** `seam=0.933`: the change across the mask outline (where the mask crosses 0.5,
+  a ring of ±1.2 % of the crop side) is a little lower in the preview than in the camera picture, because the pasted mouth
+  has less skin texture. My first version (a wide ring over the whole fade) hardly reacted to edges: a hard 25-level step
+  scored only 1.29, because the chin line and stubble in the ring dominate. With the narrow ring, on camera frames with a
+  synthetic patch (medians, 24 frames): hard 25-level edge 1.93, the same fading with the mask 1.28, hard 10-level edge 1.23,
+  a blurred inside 0.91. So T29's `seam ≤ 1.5` allows a soft colour mismatch and catches a hard edge of about 15–20 levels or
+  more. The seam uses `Blender.alpha` as the mask: if T29 changes the mask, the bench must be given the new one.
+- Surprising: the mouth area is just as soft for Mandarin as for Korean (the same frames, nearly the same numbers), which fits
+  T27's finding that the two languages differ only in mouth shape.
+- New model: SyncNet (evaluation only), see Licences; **flagged**: no licence is stated for its weights. Scratch scripts
+  `out/probe_t28_*.py` and `out/t28_ko_dubvoice.log` are not committed.

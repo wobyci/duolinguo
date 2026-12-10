@@ -55,6 +55,10 @@ onnxruntime==1.32.0
 # The covered-mouth detector uses the same OpenCV and the onnxruntime pinned above (CPU).
 opencv-python-headless==4.11.0.86
 
+# Lip-sync evaluation (SyncNet LSE-C/LSE-D in bench/lipsync_quality.py): the MFCCs SyncNet was trained on.
+# Weights and source: python tools/setup_syncnet.py
+python_speech_features==0.6
+
 # Tests
 pytest==8.3.4
 
